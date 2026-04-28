@@ -145,13 +145,13 @@ def get_orientation_slice(view, volume):
     if orientation == "coronal":
         return np.moveaxis(volume, 1, 0)
     if orientation == "axial":
-        return np.moveaxis(volume, 2, 0)
+        return volume
     if orientation == "sagittal_flipped":
         return np.flip(np.transpose(volume, (2, 0, 1)), axis=1)
     if orientation == "coronal_flipped":
         return np.flip(np.moveaxis(volume, 1, 0), axis=1)
     if orientation == "axial_flipped":
-        return np.flip(np.moveaxis(volume, 2, 0), axis=1)
+        return np.flip(volume, axis=1)
 
     raise ValueError(f"Unknown orientation: {view}")
 
