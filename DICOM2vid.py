@@ -9,6 +9,76 @@ import numpy as np
 import cv2
 
 
+class Slice:
+    """
+    Simple container for a single slice of a DICOM volume
+    """
+    def __init__(self, **kwargs):
+        """
+        Accepts any keyword arguments and sets them as attributes on
+        the instance, but only for those that are not None.
+        """
+        for k, v in kwargs.items():
+            if v is not None:
+                setattr(self, k, v)
+
+
+def convert_to_2d(dcm):
+    """
+    Convert 3D DICOM to a list of 2D slices, preserving metadata for each slice if available
+    """
+    pixel_array = dcm.pixel_array
+    if pixel_array.ndim == 2:
+        raise ValueError("DICOM pixel array is already 2D.")
+
+    # Determine which axis corresponds to the slices to iterate over.
+    n_slices = dcm.NumberOfFrames
+    shape = pixel_array.shape
+    if np.nansum([n_slices == dim for dim in shape]) != 1:
+        raise ValueError(f"Cannot determine slice axis from pixel array shape. Number of frames: {n_slices}, pixel array shape: {shape}")
+    axis = shape.index(n_slices)
+
+    if hasattr(dcm, "PerFrameFunctionalGroupsSequence"):
+        slice_iterator = dcm.PerFrameFunctionalGroupsSequence
+    else:
+        # If no PerFrameFunctionalGroupsSequence is present, iterate
+        # over the slices using the shape of the `pixel_array` and use
+        # default values for the metadata.
+        slice_iterator = range(pixel_array.shape[axis])
+
+    datasets = []
+    for slice_idx, slice in enumerate(slice_iterator):
+        pps = getattr(slice, "PlanePositionSequence", [None])
+        image_position = getattr(pps[0], "ImagePositionPatient", None)
+
+        pos = getattr(slice, "PlaneOrientationSequence", [None])
+        image_orientation = getattr(pos[0], "ImageOrientationPatient", None)
+
+        fcs = getattr(slice, "FrameContentSequence", [None])
+        instance_number = getattr(fcs[0], "InstanceNumber", slice_idx)
+
+        pvts = getattr(slice, "PixelValueTransformationSequence", [None])
+        rescale_slope = getattr(pvts[0], "RescaleSlope", 1.0)
+        rescale_intercept = getattr(pvts[0], "RescaleIntercept", 0.0)
+
+        # The items in the PerFrameFunctionalGroupsSequence do not have
+        # `PixelData` or `pixel_array` that are accessible.
+        current_data = pixel_array.take(indices=slice_idx, axis=axis)
+
+        current_slice = Slice(
+            pixel_array=current_data,
+            RescaleSlope=rescale_slope,
+            RescaleIntercept=rescale_intercept,
+            ImagePositionPatient=image_position,
+            ImageOrientationPatient=image_orientation,
+            InstanceNumber=instance_number
+        )
+
+        datasets.append(current_slice)
+
+    return datasets
+
+
 def load_and_sort_dicoms(folder_path):
     if not os.path.isdir(folder_path):
         raise FileNotFoundError(f"Folder not found: {folder_path}")
@@ -35,6 +105,14 @@ def load_and_sort_dicoms(folder_path):
 
     if not datasets:
         raise RuntimeError("No readable DICOMs found")
+
+    # Handle 3D DICOMs. If there are multiple 3D DICOMs they cannot be
+    # processed as one.
+    if any(ds.pixel_array.ndim == 3 for ds in datasets):
+        if len(datasets) > 1:
+            raise TypeError("Multiple DICOMs contain 3D pixel data")
+
+        datasets = convert_to_2d(datasets[0])
 
     first = datasets[0]
 
