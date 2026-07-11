@@ -1,0 +1,106 @@
+# DICOM2Vid
+
+A tool that renders a medical image volume into a scrolling video (MP4 or WebM) by
+stepping through slices. Originally a Python CLI ([DICOM2vid.py](DICOM2vid.py)); the
+active work is turning it into a 100% client-side, in-browser tool.
+
+## The one rule that matters
+
+The browser tool runs entirely in the page. The user drops in a DICOM folder, a NIfTI,
+or an MGZ; picks orientation, frame rate, slice range, annotation, and format; windows
+and previews; and downloads a video. Nothing is uploaded and there is no backend. Say it
+as "your images never leave your browser". Do not add a network call that sends image
+data anywhere.
+
+## Reference behavior
+
+[DICOM2vid.py](DICOM2vid.py) is the behavioral reference for the grayscale DICOM path.
+Port it, do not reinvent it. Key points to match exactly:
+
+- Load `.dcm`/`.ima` from a folder, split a single 3D/enhanced-multiframe file into 2D
+  slices, sort by projection of ImagePositionPatient on the slice normal (then IPP z,
+  then InstanceNumber, then filename).
+- Rescale each slice `float32 * RescaleSlope + RescaleIntercept`, stack on axis -1 to a
+  volume `(H, W, N)`.
+- One global min/max normalize over the whole volume to 8-bit, with round-half-to-even
+  (matches OpenCV cvRound), not round-half-away-from-zero.
+- Six orientations are pure array-axis transpose/flip ops (not strictly anatomical); the
+  frame axis is always axis 0 of the resliced array, each frame is (axis1, axis2).
+- Slice range is `range(start, end, step)`, end exclusive, negative indices wrap.
+- Annotation is "Slice {origIdx+1}/{total}" at bottom-left, white.
+
+Extensions beyond the reference (no Python golden exists for these, so they are validated
+differently, see Testing): NIfTI and MGZ input, color/RGB input (for example color-FA
+DWI), interactive windowing, and multi-series DICOM import with a ranked candidate.
+
+## Architecture
+
+Pure JavaScript, ES modules, no build step for the app itself, no Rust/WASM core. The
+work is memory-bound (parse, normalize, transpose/gather, encode), so WASM buys nothing
+here. Video encoding is native (WebCodecs). gzip is native (DecompressionStream). WASM is
+reserved only for a possible future compressed-DICOM pixel decoder, isolated from the core.
+
+All dependencies are vendored into `web/js/vendor/` with license headers. No CDN imports,
+ever (they break the no-external-requests guarantee and CSP). Vendored: NiiVue (windowing
+viewer), an MP4 muxer, a WebM muxer.
+
+Canonical data model: every reader (DICOM series, NIfTI, MGZ) produces one
+`Volume { data, dims, dtype, channels, photometric, affine, rescale }`. The pipeline
+(normalize, reslice, range, annotate, encode) is format-agnostic and runs on that.
+
+Planned layout:
+
+```
+DICOM2vid.py            reference CLI (kept, source of truth for grayscale DICOM)
+web/
+  index.html            drop zone, series selector, options, NiiVue viewer, preview, download
+  js/
+    readers/            dicom.js, nifti.js, mgz.js -> Volume
+    pipeline.js         normalize -> reslice -> range -> 8-bit frames (Node-testable)
+    series.js           SeriesInstanceUID grouping + rule-based ranker
+    encode.js           WebCodecs MP4/WebM + MediaRecorder fallback
+    worker.js           runs pipeline + encode off the UI thread (copy-transfer)
+    app.js              controller, viewer wiring, ingest, download
+    vendor/             NiiVue, mp4 muxer, webm muxer (gitignored build output or committed)
+tools/
+  gen_phantom.py        synthetic DICOM/NIfTI/MGZ phantoms (fully synthetic, zero PHI)
+  gen_reference.py      dump reference pre-encode frame stack as golden
+  vendor.sh             bundle NiiVue + muxers into web/js/vendor (no CDN)
+  test/                 Node tests (reader parity, pipeline parity, series ranker)
+```
+
+## Commands
+
+- Serve the app (static, no build): `cd web && python3 -m http.server 8000` then open
+  `http://localhost:8000`.
+- Python reference deps (for golden generation only): `pip install -r requirements.txt`.
+- Generate golden: `python tools/gen_phantom.py && python tools/gen_reference.py`.
+- Run tests: `node --test tools/test/`.
+- Vendor dependencies (one time, or when updating): `bash tools/vendor.sh`.
+
+## Testing and parity
+
+- Grayscale DICOM is the hard parity gate: the browser pipeline's pre-encode 8-bit frame
+  stack must match the reference frame stack with `max|diff| = 0` on the synthetic
+  phantom. The encoded video is lossy and is not a parity target; check it functionally
+  (frame count, dimensions, playback).
+- NIfTI and MGZ readers are validated against nibabel (same array, same affine); the
+  shared pipeline is already covered by the DICOM parity test.
+- Series grouping is validated against pydicom; the ranker is checked on labeled
+  synthetic series.
+- Color/RGB has no Python golden; validate reslice and channel order with unit tests plus
+  a visual check.
+
+## Conventions
+
+- No em dashes or en dashes anywhere, in the page, docs, comments, or commit messages.
+  Use hyphens, commas, periods, and parentheses.
+- No marketing or AI tone. Plain, direct, concrete. README leads with what it is and the
+  live site, not adjectives.
+- Zero subject data (PHI) in the repo, ever. `*.dcm`, `*.ima`, `*.nii`, `*.nii.gz`,
+  `*.mgz`, `*.mgh`, and `/data/` are gitignored. Keep real data outside the repo. Watch
+  for PHI in filenames and in on-screen logs.
+- Escape every user-controlled string put into innerHTML (filenames, series descriptions,
+  warnings, download names). Prefer textContent or an esc() helper.
+- Never commit or push. Draft a commit message when asked; the user runs git. End commit
+  messages with the Co-Authored-By trailer when requested.
