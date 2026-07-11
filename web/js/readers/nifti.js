@@ -13,6 +13,13 @@ const DT_UINT8 = 2, DT_INT16 = 4, DT_INT32 = 8, DT_FLOAT32 = 16,
   DT_FLOAT64 = 64, DT_INT8 = 256, DT_UINT16 = 512, DT_UINT32 = 768,
   DT_RGB24 = 128;
 
+// Bytes per voxel by datatype, used to size and bound allocations from the
+// actual file length rather than trusting header dims.
+const DT_BYTES = {
+  [DT_UINT8]: 1, [DT_INT8]: 1, [DT_INT16]: 2, [DT_UINT16]: 2,
+  [DT_INT32]: 4, [DT_UINT32]: 4, [DT_FLOAT32]: 4, [DT_FLOAT64]: 8, [DT_RGB24]: 3,
+};
+
 function readTyped(view, off, count, datatype, littleEndian) {
   const out = new Float32Array(count);
   switch (datatype) {
@@ -60,6 +67,12 @@ export async function readNifti(arrayBuffer, name = 'image.nii') {
   // Data offset: never trust header dims for allocation; bound by actual length.
   const dataStart = voxOffset >= 352 ? Math.floor(voxOffset) : 352;
   const nVox = nx * ny * nz;
+  const bytesPer = DT_BYTES[datatype];
+  if (!bytesPer) throw new NiftiError(`Unsupported NIfTI datatype ${datatype}`);
+  if (!Number.isFinite(nVox) || nVox <= 0) throw new NiftiError('Invalid NIfTI dimensions');
+  if (dataStart + nVox * bytesPer > buf.byteLength) {
+    throw new NiftiError('NIfTI data is shorter than its declared dimensions');
+  }
 
   const affine = readAffine(view, littleEndian, sformCode, qformCode, dim);
 
