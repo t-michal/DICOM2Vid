@@ -1,0 +1,491 @@
+// DICOM2Vid controller. Runs entirely on the client: ingest files, group DICOM
+// series, read the selected volume, preview and window it, and encode a video.
+// No network requests are made for image data.
+
+import { collectFromDrop, collectFromPicker, readPrefix } from './ingest.js';
+import {
+  detectKind, sniffDicom, readDicomSeries, readDicomHeader, readNifti, readMgz,
+} from './readers/index.js';
+import { groupSeries } from './series.js';
+import { ORIENTATIONS } from './volume.js';
+import {
+  orientationGeometry, resolveSliceIndices, extractFrame, normalizeParams, colorNormalizeParams,
+} from './pipeline.js';
+import { volumeToNifti } from './nifti_write.js';
+import { encodeVideo, probeEncoders } from './encode.js';
+import { drawFrame, drawAnnotation, sliceLabel } from './annotate.js';
+import { Niivue } from './vendor/niivue.js';
+
+const $ = (id) => document.getElementById(id);
+
+const S = {
+  sources: [],
+  selectedId: null,
+  volume: null,
+  dataNorm: null,
+  colorNorm: null,
+  preview: { sliceIndices: [], total: 0, idx: 0 },
+  playTimer: null,
+  running: false,
+  stopFlag: false,
+  resultUrl: null,
+  nv: null,
+  nvUrl: null,
+};
+
+// ---- utilities ----
+function setStatus(msg, isErr = false) {
+  const el = $('status');
+  el.textContent = msg || '';
+  el.classList.toggle('err', !!isErr);
+}
+function setProgress(p) {
+  $('progressWrap').classList.toggle('hidden', p <= 0 || p >= 1);
+  $('progressBar').style.width = `${Math.round(p * 100)}%`;
+}
+function parseIntOrNull(v) {
+  const s = String(v).trim();
+  if (s === '') return null;
+  const n = parseInt(s, 10);
+  return Number.isFinite(n) ? n : null;
+}
+function baseName(name) {
+  return String(name).replace(/\.(dcm|ima|nii\.gz|nii|mgz|mgh)$/i, '').replace(/[^\w.-]+/g, '_') || 'video';
+}
+
+// ---- ingest ----
+async function handleFiles(fileRecs) {
+  if (!fileRecs || fileRecs.length === 0) return;
+  setStatus('Reading files...');
+  stopPlay();
+
+  const dicomFiles = [];
+  const volumeFiles = [];
+  for (const rec of fileRecs) {
+    const kind = detectKind(rec.name);
+    if (kind === 'dicom') dicomFiles.push(rec);
+    else if (kind === 'nifti' || kind === 'mgz') volumeFiles.push({ rec, kind });
+    else {
+      // Sniff extensionless files for the DICOM magic.
+      try {
+        const prefix = await readPrefix(rec.file, 200);
+        if (sniffDicom(new Uint8Array(prefix))) dicomFiles.push(rec);
+      } catch (_) { /* ignore unreadable */ }
+    }
+  }
+
+  const sources = [];
+
+  if (dicomFiles.length) {
+    const headers = [];
+    const byName = new Map();
+    for (const rec of dicomFiles) {
+      try {
+        const prefix = await readPrefix(rec.file);
+        const h = readDicomHeader(prefix, rec.name);
+        headers.push(h);
+        byName.set(rec.name, rec);
+      } catch (e) {
+        // Skip unreadable/compressed files at grouping time; surfaced later if selected.
+      }
+    }
+    if (headers.length) {
+      const { series, defaultIndex } = groupSeries(headers);
+      series.forEach((s, i) => {
+        sources.push({
+          id: `dicom-${i}`,
+          kind: 'dicom-series',
+          label: s.seriesDescription || `Series ${s.seriesNumber ?? i + 1}`,
+          classification: s.classification,
+          sliceCount: s.sliceCount,
+          isColor: s.isColor,
+          recs: s.files.map((n) => byName.get(n)).filter(Boolean),
+          isDefault: i === defaultIndex,
+        });
+      });
+    }
+  }
+
+  for (let i = 0; i < volumeFiles.length; i++) {
+    const { rec, kind } = volumeFiles[i];
+    sources.push({
+      id: `vol-${i}`,
+      kind,
+      label: rec.name,
+      recs: [rec],
+    });
+  }
+
+  if (!sources.length) {
+    setStatus('No readable DICOM, NIfTI, or MGZ files found.', true);
+    return;
+  }
+
+  S.sources = sources;
+  renderSeries(sources);
+  const def = sources.find((s) => s.isDefault) || sources[0];
+  await selectSource(def.id);
+  setStatus('');
+}
+
+// ---- series panel ----
+function renderSeries(sources) {
+  const panel = $('seriesPanel');
+  const list = $('seriesList');
+  list.textContent = '';
+  if (sources.length <= 1) { panel.classList.add('hidden'); return; }
+  panel.classList.remove('hidden');
+
+  for (const src of sources) {
+    const item = document.createElement('label');
+    item.className = 'series-item';
+    item.dataset.id = src.id;
+
+    const radio = document.createElement('input');
+    radio.type = 'radio';
+    radio.name = 'series';
+    radio.value = src.id;
+    radio.addEventListener('change', () => selectSource(src.id));
+    item.appendChild(radio);
+
+    const meta = document.createElement('div');
+    meta.className = 'series-meta';
+    const title = document.createElement('div');
+    title.className = 'series-title';
+    title.textContent = src.label;
+    meta.appendChild(title);
+
+    const sub = document.createElement('div');
+    const chips = [];
+    if (src.classification) chips.push(src.classification.label);
+    if (src.kind !== 'dicom-series') chips.push(src.kind);
+    if (src.sliceCount) chips.push(`${src.sliceCount} slices`);
+    for (const c of chips) {
+      const chip = document.createElement('span');
+      chip.className = `chip ${/^(t1|color)$/.test(c) ? c : ''}`;
+      chip.textContent = c;
+      sub.appendChild(chip);
+      sub.appendChild(document.createTextNode(' '));
+    }
+    meta.appendChild(sub);
+    item.appendChild(meta);
+    list.appendChild(item);
+  }
+}
+
+function markSelected(id) {
+  for (const item of document.querySelectorAll('.series-item')) {
+    const on = item.dataset.id === id;
+    item.classList.toggle('selected', on);
+    const radio = item.querySelector('input');
+    if (radio) radio.checked = on;
+  }
+}
+
+// ---- load a source into a Volume ----
+async function selectSource(id) {
+  const src = S.sources.find((s) => s.id === id);
+  if (!src) return;
+  S.selectedId = id;
+  markSelected(id);
+  setStatus('Loading volume...');
+  stopPlay();
+
+  try {
+    let volume;
+    if (src.kind === 'dicom-series') {
+      const files = [];
+      for (const rec of src.recs) {
+        // eslint-disable-next-line no-await-in-loop
+        files.push({ name: rec.name, buffer: await rec.file.arrayBuffer() });
+      }
+      volume = readDicomSeries(files);
+    } else if (src.kind === 'nifti') {
+      volume = await readNifti(await src.recs[0].file.arrayBuffer(), src.label);
+    } else if (src.kind === 'mgz') {
+      volume = await readMgz(await src.recs[0].file.arrayBuffer(), src.label);
+    }
+    S.volume = volume;
+    S.volumeBase = baseName(src.label);
+    onVolumeLoaded();
+    setStatus('');
+  } catch (e) {
+    setStatus(`Could not load: ${e.message}`, true);
+  }
+}
+
+function onVolumeLoaded() {
+  const vol = S.volume;
+  S.dataNorm = vol.channels === 1 ? normalizeParams(vol) : null;
+  S.colorNorm = null;
+
+  // Orientation options.
+  const sel = $('orientation');
+  if (!sel.options.length) {
+    for (const o of ORIENTATIONS) {
+      const opt = document.createElement('option');
+      opt.value = o;
+      opt.textContent = o.replace('_', ' ');
+      sel.appendChild(opt);
+    }
+    sel.value = 'sagittal';
+  }
+
+  // Window defaults and color visibility.
+  $('grayWindow').classList.toggle('hidden', vol.channels !== 1);
+  $('colorNormRow').classList.toggle('hidden', vol.channels !== 3);
+  if (vol.channels === 1 && S.dataNorm) {
+    $('winMin').value = round4(S.dataNorm.min);
+    $('winMax').value = round4(S.dataNorm.max);
+    $('useWindow').checked = false;
+  }
+
+  $('optionsPanel').classList.remove('hidden');
+  $('resultPanel').classList.add('hidden');
+
+  loadIntoViewer(vol);
+  probeAndSetFormats();
+  refreshRange();
+}
+
+function round4(x) { return Math.round(x * 10000) / 10000; }
+
+// ---- NiiVue viewer ----
+async function loadIntoViewer(vol) {
+  const note = $('nvNote');
+  try {
+    if (!S.nv) {
+      S.nv = new Niivue({ backColor: [0, 0, 0, 1], show3Dcrosshair: true, isColorbar: false });
+      await S.nv.attachToCanvas($('nvCanvas'));
+    }
+    const buf = volumeToNifti(vol);
+    if (S.nvUrl) { URL.revokeObjectURL(S.nvUrl); S.nvUrl = null; }
+    const blob = new Blob([buf], { type: 'application/octet-stream' });
+    const url = URL.createObjectURL(blob);
+    S.nvUrl = url;
+    await S.nv.loadVolumes([{ url, name: 'preview.nii' }]);
+    note.textContent = 'Right-drag to window. Click "Use window from viewer" to apply it.';
+    setTimeout(() => { if (S.nvUrl === url) { URL.revokeObjectURL(url); S.nvUrl = null; } }, 4000);
+  } catch (e) {
+    note.textContent = '3D viewer unavailable in this browser (no WebGL). The frame preview on the right still works.';
+  }
+}
+
+// ---- encoder availability ----
+async function probeAndSetFormats() {
+  try {
+    const enc = await probeEncoders(256, 256, 20);
+    const fmt = $('format');
+    const mp4Opt = fmt.querySelector('option[value=mp4]');
+    const webmOpt = fmt.querySelector('option[value=webm]');
+    if (mp4Opt) mp4Opt.disabled = !enc.mp4;
+    if (webmOpt) webmOpt.disabled = !enc.webm && !enc.mediaRecorder;
+    if (!enc.mp4 && (enc.webm || enc.mediaRecorder)) fmt.value = 'webm';
+    if (mp4Opt) mp4Opt.textContent = enc.mp4 ? `MP4 (${enc.mp4})` : 'MP4 (not supported here)';
+    if (webmOpt) webmOpt.textContent = enc.webm ? `WebM (${enc.webm})` : (enc.mediaRecorder ? 'WebM (MediaRecorder)' : 'WebM (not supported here)');
+  } catch (_) { /* keep defaults */ }
+}
+
+// ---- options and preview ----
+function currentOptions() {
+  return {
+    orientation: $('orientation').value || 'sagittal',
+    fps: Math.min(120, Math.max(1, parseFloat($('fps').value) || 20)),
+    start: parseIntOrNull($('startSlice').value),
+    end: parseIntOrNull($('endSlice').value),
+    step: Math.max(1, parseInt($('sliceStep').value, 10) || 1),
+    annotate: $('annotate').checked,
+    format: $('format').value,
+    colorNormalize: $('colorNormalize').checked,
+  };
+}
+
+function currentNorm(vol, colorNormalize) {
+  if (vol.channels === 1) {
+    if ($('useWindow').checked) {
+      const mn = parseFloat($('winMin').value);
+      const mx = parseFloat($('winMax').value);
+      if (Number.isFinite(mn) && Number.isFinite(mx) && mx > mn) {
+        const scale = 255 / (mx - mn);
+        return { min: mn, max: mx, scale, shift: -mn * scale };
+      }
+    }
+    return S.dataNorm;
+  }
+  if (colorNormalize) {
+    if (!S.colorNorm) S.colorNorm = colorNormalizeParams(vol);
+    return S.colorNorm;
+  }
+  return null;
+}
+
+function refreshRange() {
+  if (!S.volume) return;
+  const opts = currentOptions();
+  const geo = orientationGeometry(S.volume.dims, opts.orientation);
+  try {
+    const idxs = resolveSliceIndices(geo.nFrames, opts);
+    S.preview.sliceIndices = idxs;
+    S.preview.total = geo.nFrames;
+    S.preview.idx = Math.min(S.preview.idx, idxs.length - 1);
+    if (S.preview.idx < 0) S.preview.idx = 0;
+    const slider = $('scrubSlider');
+    slider.max = String(idxs.length - 1);
+    slider.value = String(S.preview.idx);
+    $('generate').disabled = false;
+    setStatus('');
+    drawScrub();
+  } catch (e) {
+    $('generate').disabled = true;
+    setStatus(e.message, true);
+  }
+}
+
+function drawScrub() {
+  const vol = S.volume;
+  if (!vol || !S.preview.sliceIndices.length) return;
+  const opts = currentOptions();
+  const geo = orientationGeometry(vol.dims, opts.orientation);
+  const k = S.preview.sliceIndices[S.preview.idx];
+  const norm = currentNorm(vol, opts.colorNormalize);
+  const frame = extractFrame(vol, opts.orientation, k, norm, { colorNormalize: opts.colorNormalize });
+  const canvas = $('scrubCanvas');
+  canvas.width = geo.fW;
+  canvas.height = geo.fH;
+  const ctx = canvas.getContext('2d');
+  drawFrame(ctx, frame, geo.fW, geo.fH, vol.channels);
+  if (opts.annotate) drawAnnotation(ctx, sliceLabel(k, geo.nFrames), geo.fH);
+  $('scrubLabel').textContent = `frame ${S.preview.idx + 1}/${S.preview.sliceIndices.length} (slice ${k + 1}/${geo.nFrames})`;
+}
+
+function stopPlay() {
+  if (S.playTimer) { clearInterval(S.playTimer); S.playTimer = null; $('playBtn').textContent = 'Play'; }
+}
+function togglePlay() {
+  if (S.playTimer) { stopPlay(); return; }
+  if (!S.preview.sliceIndices.length) return;
+  const fps = currentOptions().fps;
+  $('playBtn').textContent = 'Pause';
+  S.playTimer = setInterval(() => {
+    S.preview.idx = (S.preview.idx + 1) % S.preview.sliceIndices.length;
+    $('scrubSlider').value = String(S.preview.idx);
+    drawScrub();
+  }, 1000 / fps);
+}
+
+// ---- generate ----
+async function generate() {
+  if (S.running || !S.volume) return;
+  stopPlay();
+  const vol = S.volume;
+  const opts = currentOptions();
+  const geo = orientationGeometry(vol.dims, opts.orientation);
+
+  let sliceIndices;
+  try {
+    sliceIndices = resolveSliceIndices(geo.nFrames, opts);
+  } catch (e) { setStatus(e.message, true); return; }
+
+  const norm = currentNorm(vol, opts.colorNormalize);
+  const total = geo.nFrames;
+  const frameProvider = (i) => {
+    const k = sliceIndices[i];
+    return {
+      frame: extractFrame(vol, opts.orientation, k, norm, { colorNormalize: opts.colorNormalize }),
+      fW: geo.fW, fH: geo.fH, channels: vol.channels, sliceIndex: k,
+    };
+  };
+
+  S.running = true;
+  S.stopFlag = false;
+  $('generate').disabled = true;
+  $('stop').classList.remove('hidden');
+  setStatus('Encoding...');
+  setProgress(0.001);
+
+  try {
+    const res = await encodeVideo({
+      nFrames: sliceIndices.length,
+      fps: opts.fps,
+      container: opts.format,
+      frameProvider,
+      annotate: opts.annotate,
+      total,
+      onProgress: setProgress,
+      shouldStop: () => S.stopFlag,
+    });
+    showResult(res, opts, geo, sliceIndices.length);
+    setStatus('Done.');
+  } catch (e) {
+    if (e.stopped) setStatus('Stopped.');
+    else setStatus(`Encode failed: ${e.message}`, true);
+  } finally {
+    S.running = false;
+    $('generate').disabled = false;
+    $('stop').classList.add('hidden');
+    setProgress(0);
+  }
+}
+
+function showResult(res, opts, geo, nFrames) {
+  if (S.resultUrl) {
+    const old = S.resultUrl;
+    setTimeout(() => URL.revokeObjectURL(old), 4000);
+  }
+  const url = URL.createObjectURL(res.blob);
+  S.resultUrl = url;
+  $('resultVideo').src = url;
+  const link = $('downloadLink');
+  link.href = url;
+  link.download = `${S.volumeBase}_${opts.orientation}.${res.ext}`;
+  const kb = Math.round(res.blob.size / 1024);
+  $('resultInfo').textContent = `${res.codecName}, ${res.container.toUpperCase()}, ${nFrames} frames, ${geo.fW}x${geo.fH}, ${kb} KB.`;
+  $('resultPanel').classList.remove('hidden');
+}
+
+// ---- wire up ----
+function init() {
+  const dz = $('dropZone');
+  dz.addEventListener('dragover', (e) => { e.preventDefault(); dz.classList.add('drag'); });
+  dz.addEventListener('dragleave', () => dz.classList.remove('drag'));
+  dz.addEventListener('drop', async (e) => {
+    e.preventDefault();
+    dz.classList.remove('drag');
+    const recs = await collectFromDrop(e.dataTransfer);
+    handleFiles(recs);
+  });
+
+  $('pickDir').addEventListener('change', (e) => handleFiles(collectFromPicker(e.target.files)));
+  $('pickFiles').addEventListener('change', (e) => handleFiles(collectFromPicker(e.target.files)));
+
+  for (const id of ['orientation', 'startSlice', 'endSlice', 'sliceStep']) {
+    $(id).addEventListener('change', refreshRange);
+    $(id).addEventListener('input', refreshRange);
+  }
+  $('annotate').addEventListener('change', drawScrub);
+  $('colorNormalize').addEventListener('change', () => { S.colorNorm = null; drawScrub(); });
+  $('useWindow').addEventListener('change', drawScrub);
+  for (const id of ['winMin', 'winMax']) $(id).addEventListener('input', () => { if ($('useWindow').checked) drawScrub(); });
+
+  $('syncWindow').addEventListener('click', () => {
+    try {
+      const v = S.nv && S.nv.volumes && S.nv.volumes[0];
+      if (v && Number.isFinite(v.cal_min) && Number.isFinite(v.cal_max)) {
+        $('winMin').value = round4(v.cal_min);
+        $('winMax').value = round4(v.cal_max);
+        $('useWindow').checked = true;
+        drawScrub();
+      }
+    } catch (_) { /* ignore */ }
+  });
+
+  $('scrubSlider').addEventListener('input', (e) => {
+    S.preview.idx = parseInt(e.target.value, 10) || 0;
+    drawScrub();
+  });
+  $('playBtn').addEventListener('click', togglePlay);
+  $('generate').addEventListener('click', generate);
+  $('stop').addEventListener('click', () => { S.stopFlag = true; });
+}
+
+init();
