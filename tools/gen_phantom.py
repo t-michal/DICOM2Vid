@@ -125,6 +125,35 @@ def write_dicom_single(volume, out_dir):
 
 
 # ----------------------------------------------------------------------------
+# Single-frame series with NO geometry, only InstanceNumber. Filenames are in an
+# order (img1, img10, img2, ...) that differs from instance order, so sorting must
+# use InstanceNumber, matching load_and_sort_dicoms.
+# ----------------------------------------------------------------------------
+def write_dicom_nogeo(out_dir, count=10):
+    out_dir.mkdir(parents=True, exist_ok=True)
+    study = generate_uid()
+    series = generate_uid()
+    rows, cols = 4, 4
+    for inst in range(1, count + 1):
+        path = out_dir / f"img{inst}.dcm"  # lexicographic: img1, img10, img2, ...
+        ds = base_dataset(path, MR_SOP_CLASS, study, series)
+        ds.SeriesDescription = "NOGEO"
+        ds.Rows = rows
+        ds.Columns = cols
+        ds.SamplesPerPixel = 1
+        ds.PhotometricInterpretation = "MONOCHROME2"
+        ds.BitsAllocated = 16
+        ds.BitsStored = 16
+        ds.HighBit = 15
+        ds.PixelRepresentation = 0
+        ds.InstanceNumber = inst
+        # Every pixel equals the InstanceNumber, so slice order is readable back.
+        ds.PixelData = np.full((rows, cols), inst, dtype="<u2").tobytes()
+        ds.save_as(str(path), write_like_original=False)
+    return series
+
+
+# ----------------------------------------------------------------------------
 # Enhanced multiframe grayscale DICOM (single file, same volume)
 # ----------------------------------------------------------------------------
 def write_dicom_multiframe(volume, out_dir):
@@ -291,6 +320,7 @@ def main():
     vol = gray_volume()
     single_series = write_dicom_single(vol, OUT / "dicom_single")
     mf_series = write_dicom_multiframe(vol, OUT / "dicom_mf")
+    write_dicom_nogeo(OUT / "dicom_nogeo")
 
     rgb = rgb_volume()
     rgb_series = write_dicom_rgb(rgb, OUT / "dicom_rgb")
@@ -330,6 +360,7 @@ def main():
         "paths": {
             "dicom_single": "phantom_out/dicom_single",
             "dicom_mf": "phantom_out/dicom_mf",
+            "dicom_nogeo": "phantom_out/dicom_nogeo",
             "dicom_rgb": "phantom_out/dicom_rgb",
             "nifti_gray_nii": "phantom_out/nifti_gray.nii",
             "nifti_gray_niigz": "phantom_out/nifti_gray.nii.gz",

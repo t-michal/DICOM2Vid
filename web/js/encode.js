@@ -33,6 +33,10 @@ function evenDim(n) {
   return n % 2 === 0 ? n : n + 1;
 }
 
+// Yield a real macrotask (not a microtask) so a queued Stop click can run and the
+// browser can repaint the progress bar between frames.
+const yieldToEventLoop = () => new Promise((r) => setTimeout(r));
+
 async function pickCodec(list, width, height, fps) {
   if (!hasWebCodecs() || typeof VideoEncoder.isConfigSupported !== 'function') return null;
   for (const c of list) {
@@ -165,11 +169,15 @@ async function encodeWebCodecs({
     encoder.encode(vf, { keyFrame: i % gop === 0 });
     vf.close();
 
-    if (i % 8 === 0) {
-      onProgress((i + 1) / nFrames);
-      // Yield so the UI can update and the encoder queue can drain.
+    onProgress((i + 1) / nFrames);
+    if (i % 4 === 0) {
       // eslint-disable-next-line no-await-in-loop
-      await Promise.resolve();
+      await yieldToEventLoop();
+    }
+    // Bound memory on large volumes: let the encoder drain if its queue backs up.
+    while (encoder.encodeQueueSize > 30 && !shouldStop()) {
+      // eslint-disable-next-line no-await-in-loop
+      await yieldToEventLoop();
     }
   }
 

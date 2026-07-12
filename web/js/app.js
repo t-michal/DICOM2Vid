@@ -33,6 +33,10 @@ const S = {
   nvUrl: null,
 };
 
+// Monotonic load token: only the newest folder drop / series selection commits its
+// volume, so a slower earlier read cannot overwrite a newer one.
+let loadGen = 0;
+
 // ---- utilities ----
 function setStatus(msg, isErr = false) {
   const el = $('status');
@@ -56,6 +60,7 @@ function baseName(name) {
 // ---- ingest ----
 async function handleFiles(fileRecs) {
   if (!fileRecs || fileRecs.length === 0) return;
+  const gen = ++loadGen;
   setStatus('Reading files...');
   stopPlay();
 
@@ -121,11 +126,11 @@ async function handleFiles(fileRecs) {
     return;
   }
 
+  if (gen !== loadGen) return; // a newer drop superseded this one
   S.sources = sources;
   renderSeries(sources);
   const def = sources.find((s) => s.isDefault) || sources[0];
   await selectSource(def.id);
-  setStatus('');
 }
 
 // ---- series panel ----
@@ -188,6 +193,7 @@ async function selectSource(id) {
   if (!src) return;
   S.selectedId = id;
   markSelected(id);
+  const gen = ++loadGen;
   setStatus('Loading volume...');
   stopPlay();
 
@@ -205,12 +211,13 @@ async function selectSource(id) {
     } else if (src.kind === 'mgz') {
       volume = await readMgz(await src.recs[0].file.arrayBuffer(), src.label);
     }
+    if (gen !== loadGen) return; // a newer selection superseded this one
     S.volume = volume;
     S.volumeBase = baseName(src.label);
     onVolumeLoaded();
     setStatus('');
   } catch (e) {
-    setStatus(`Could not load: ${e.message}`, true);
+    if (gen === loadGen) setStatus(`Could not load: ${e.message}`, true);
   }
 }
 
