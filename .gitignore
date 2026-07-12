@@ -31,3 +31,7 @@ node_modules/
 *.mp4
 *.webm
 *.avi
+
+# Local editor and dropped screenshots
+.vscode/
+Screenshot*.png
