@@ -147,6 +147,15 @@
         <label class="check inline"><input id="flipOri" type="checkbox"> Flip</label>
         <button id="rotateBtn" class="secondary small" type="button" title="Rotate the frames 90 degrees clockwise">Rotate 90&deg;</button>
       </div>
+      <div class="recon-row">
+        <span class="recon-label">Stretch
+          <span class="i" tabindex="0" role="button" aria-label="info about stretch"
+            data-tip="Resize the frames along X and Y. Use it to correct a squished aspect ratio (for example anisotropic slice spacing). Applies to the video too.">i</span>
+        </span>
+        <label class="stretch">X <input id="scaleX" type="range" min="0.25" max="4" step="0.05" value="1"><span id="scaleXOut">1.00x</span></label>
+        <label class="stretch">Y <input id="scaleY" type="range" min="0.25" max="4" step="0.05" value="1"><span id="scaleYOut">1.00x</span></label>
+        <button id="resetScale" class="secondary small" type="button">Reset</button>
+      </div>
       <div class="scrub-wrap">
         <canvas id="scrubCanvas" class="scrub"></canvas>
       </div>

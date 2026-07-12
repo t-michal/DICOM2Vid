@@ -147,10 +147,14 @@ label.check.inline { margin: 0; }
 .recon-label { font-size: 12px; color: var(--dim); }
 .btn.ori { background: var(--panel2); color: var(--ink); border: 1px solid var(--line); font-weight: 600; }
 .btn.ori.active { background: linear-gradient(135deg, var(--accent), var(--accent2)); color: #08101c; border-color: transparent; }
-.scrub-wrap { background: #000; border-radius: 8px; padding: 6px; }
-.scrub { display: block; width: 100%; height: auto; max-height: 62vh; margin: 0 auto; background: #000; border-radius: 6px; image-rendering: pixelated; }
+.scrub-wrap { background: #000; border-radius: 8px; padding: 6px; display: flex; justify-content: center; align-items: center; min-height: 120px; }
+/* The display size is set in JS to preserve the frame aspect ratio; do not force width:100%. */
+.scrub { display: block; margin: 0 auto; background: #000; border-radius: 6px; image-rendering: pixelated; }
 .scrub-controls { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
 .scrub-controls input[type=range] { flex: 1; accent-color: var(--accent); }
+.stretch { flex-direction: row; align-items: center; gap: 6px; color: var(--dim); }
+.stretch input[type=range] { width: 96px; accent-color: var(--accent); }
+.stretch span { font-variant-numeric: tabular-nums; min-width: 40px; }
 
 /* Guided tour */
 #tour { position: fixed; inset: 0; z-index: 200; }

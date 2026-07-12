@@ -204,6 +204,42 @@ export function rotateFrame(frame, fW, fH, channels, q) {
   return { frame: src, fW: w, fH: h };
 }
 
+// Bilinear resize of a frame to (newW, newH). Used by the preview stretch/shrink
+// tool to correct or adjust the aspect ratio; applied to the encoded frames too.
+export function resizeFrame(frame, fW, fH, channels, newW, newH) {
+  newW = Math.max(1, Math.round(newW));
+  newH = Math.max(1, Math.round(newH));
+  if (newW === fW && newH === fH) return { frame, fW, fH };
+  const out = new Uint8ClampedArray(newW * newH * channels);
+  const sx = fW / newW;
+  const sy = fH / newH;
+  for (let y = 0; y < newH; y++) {
+    let fy = (y + 0.5) * sy - 0.5;
+    if (fy < 0) fy = 0; else if (fy > fH - 1) fy = fH - 1;
+    const y0 = Math.floor(fy);
+    const y1 = Math.min(fH - 1, y0 + 1);
+    const wy = fy - y0;
+    for (let x = 0; x < newW; x++) {
+      let fx = (x + 0.5) * sx - 0.5;
+      if (fx < 0) fx = 0; else if (fx > fW - 1) fx = fW - 1;
+      const x0 = Math.floor(fx);
+      const x1 = Math.min(fW - 1, x0 + 1);
+      const wx = fx - x0;
+      const i00 = (y0 * fW + x0) * channels;
+      const i01 = (y0 * fW + x1) * channels;
+      const i10 = (y1 * fW + x0) * channels;
+      const i11 = (y1 * fW + x1) * channels;
+      const o = (y * newW + x) * channels;
+      for (let c = 0; c < channels; c++) {
+        const top = frame[i00 + c] * (1 - wx) + frame[i01 + c] * wx;
+        const bot = frame[i10 + c] * (1 - wx) + frame[i11 + c] * wx;
+        out[o + c] = top * (1 - wy) + bot * wy;
+      }
+    }
+  }
+  return { frame: out, fW: newW, fH: newH };
+}
+
 // Build the full selected frame stack. Returns:
 //   { frames: Uint8ClampedArray (nSelected * fH * fW * channels),
 //     nFrames, fH, fW, channels, sliceIndices, total }

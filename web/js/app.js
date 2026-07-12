@@ -10,7 +10,7 @@ import { groupSeries } from './series.js';
 import { ORIENTATIONS } from './volume.js';
 import {
   orientationGeometry, resolveSliceIndices, extractFrame, normalizeParams,
-  colorNormalizeParams, rotateFrame,
+  colorNormalizeParams, rotateFrame, resizeFrame,
 } from './pipeline.js';
 import { volumeToNifti } from './nifti_write.js';
 import { encodeVideo, probeEncoders } from './encode.js';
@@ -29,6 +29,8 @@ const S = {
   hist: null,
   win: { min: 0, max: 1, lo: 0, hi: 1 },
   rotate: 0,
+  scaleX: 1,
+  scaleY: 1,
   preview: { sliceIndices: [], total: 0, idx: 0 },
   playTimer: null,
   running: false,
@@ -216,6 +218,7 @@ function onVolumeLoaded() {
   S.colorNorm = null;
   S.rotate = 0;
   $('rotateBtn').textContent = 'Rotate 90°';
+  resetStretch();
 
   const sel = $('orientation');
   if (!sel.options.length) {
@@ -428,12 +431,32 @@ function currentNorm(vol, colorNormalize) {
   return null;
 }
 
-// Extract one frame with the current normalization and rotation applied.
+// Extract one frame with the current normalization, rotation, and stretch applied.
 function getFrame(vol, orientation, k, norm, colorNormalize) {
   const geo = orientationGeometry(vol.dims, orientation);
   const frame0 = extractFrame(vol, orientation, k, norm, { colorNormalize });
-  const r = rotateFrame(frame0, geo.fW, geo.fH, vol.channels, S.rotate);
-  return { frame: r.frame, fW: r.fW, fH: r.fH, channels: vol.channels, sliceIndex: k };
+  let { frame, fW, fH } = rotateFrame(frame0, geo.fW, geo.fH, vol.channels, S.rotate);
+  if (S.scaleX !== 1 || S.scaleY !== 1) {
+    const r = resizeFrame(frame, fW, fH, vol.channels, fW * S.scaleX, fH * S.scaleY);
+    frame = r.frame; fW = r.fW; fH = r.fH;
+  }
+  return { frame, fW, fH, channels: vol.channels, sliceIndex: k };
+}
+
+function resetStretch() {
+  S.scaleX = 1;
+  S.scaleY = 1;
+  $('scaleX').value = '1';
+  $('scaleY').value = '1';
+  $('scaleXOut').textContent = '1.00x';
+  $('scaleYOut').textContent = '1.00x';
+}
+function onStretch() {
+  S.scaleX = parseFloat($('scaleX').value) || 1;
+  S.scaleY = parseFloat($('scaleY').value) || 1;
+  $('scaleXOut').textContent = `${S.scaleX.toFixed(2)}x`;
+  $('scaleYOut').textContent = `${S.scaleY.toFixed(2)}x`;
+  drawScrub();
 }
 
 function refreshRange() {
@@ -472,6 +495,14 @@ function drawScrub() {
   const ctx = canvas.getContext('2d');
   drawFrame(ctx, f.frame, f.fW, f.fH, vol.channels);
   if (opts.annotate) drawAnnotation(ctx, sliceLabel(k, geo.nFrames), f.fH);
+  // Set the display size in JS to preserve the aspect ratio (CSS width:100% with a
+  // max-height would stretch non-square frames).
+  const wrap = canvas.parentElement;
+  const maxW = (wrap && wrap.clientWidth) ? wrap.clientWidth - 12 : 680;
+  const maxH = Math.max(120, Math.round(window.innerHeight * 0.62));
+  const scale = Math.min(maxW / f.fW, maxH / f.fH);
+  canvas.style.width = `${Math.max(1, Math.round(f.fW * scale))}px`;
+  canvas.style.height = `${Math.max(1, Math.round(f.fH * scale))}px`;
   $('scrubLabel').textContent = `frame ${S.preview.idx + 1}/${S.preview.sliceIndices.length} (slice ${k + 1}/${geo.nFrames})`;
 }
 
@@ -670,6 +701,9 @@ function init() {
   $('previewBtn').addEventListener('click', openPreview);
   $('previewClose').addEventListener('click', closePreview);
   $('rotateBtn').addEventListener('click', cycleRotate);
+  $('scaleX').addEventListener('input', onStretch);
+  $('scaleY').addEventListener('input', onStretch);
+  $('resetScale').addEventListener('click', () => { $('scaleX').value = '1'; $('scaleY').value = '1'; onStretch(); });
   for (const btn of document.querySelectorAll('.btn.ori')) {
     btn.addEventListener('click', () => {
       const flip = $('flipOri').checked;
@@ -701,10 +735,6 @@ function init() {
     }
     if (e.key === 'Escape') closePreview();
   });
-
-  try {
-    if (!localStorage.getItem('d2v_seen_tour')) { startTour(); localStorage.setItem('d2v_seen_tour', '1'); }
-  } catch (_) { /* storage unavailable */ }
 }
 
 init();

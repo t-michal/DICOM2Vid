@@ -127,9 +127,12 @@ async function main() {
     else fail(`color path: channels ${formats.colorChannels}, size ${formats.colorSize}`);
 
     // 3. Full UI flow.
-    // The guided tour auto-opens on first visit.
-    if (await page.locator('#tour').isVisible()) ok('guided tour shows on first visit');
-    else fail('guided tour did not auto-open on first visit');
+    // The tour opens from the Tutorial button, not automatically.
+    if (!(await page.locator('#tour').isVisible())) ok('tour does not auto-open');
+    else fail('tour auto-opened but should not');
+    await page.click('#tutorialBtn');
+    await page.waitForSelector('#tour:not(.hidden)', { timeout: 3000 });
+    ok('tutorial opens from the Tutorial button');
     await page.click('#tourSkip');
 
     const files = fs.readdirSync(dicomDir).filter((n) => n.endsWith('.dcm')).map((n) => path.join(dicomDir, n));
@@ -147,6 +150,14 @@ async function main() {
     const rotText = await page.textContent('#rotateBtn');
     if (/90/.test(rotText)) ok('rotate button cycles rotation');
     else fail(`rotate button text unexpected: ${rotText}`);
+
+    // Stretch tool resizes the frames.
+    const wBefore = await page.evaluate(() => document.getElementById('scrubCanvas').width);
+    await page.evaluate(() => { const s = document.getElementById('scaleX'); s.value = '2'; s.dispatchEvent(new Event('input', { bubbles: true })); });
+    const wAfter = await page.evaluate(() => document.getElementById('scrubCanvas').width);
+    if (wAfter > wBefore) ok(`stretch X resizes frames (${wBefore} -> ${wAfter})`);
+    else fail(`stretch X did not resize (${wBefore} -> ${wAfter})`);
+    await page.click('#resetScale');
     await page.click('#previewClose');
 
     await page.selectOption('#orientation', 'sagittal');
