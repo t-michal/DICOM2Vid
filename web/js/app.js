@@ -1,5 +1,5 @@
 // DICOM2Vid controller. Runs entirely on the client: ingest files, group DICOM
-// series, read the selected volume, preview and window it, and encode a video.
+// series, read the selected volume, window and preview it, and encode a video.
 // No network requests are made for image data.
 
 import { collectFromDrop, collectFromPicker, readPrefix } from './ingest.js';
@@ -9,7 +9,8 @@ import {
 import { groupSeries } from './series.js';
 import { ORIENTATIONS } from './volume.js';
 import {
-  orientationGeometry, resolveSliceIndices, extractFrame, normalizeParams, colorNormalizeParams,
+  orientationGeometry, resolveSliceIndices, extractFrame, normalizeParams,
+  colorNormalizeParams, rotateFrame,
 } from './pipeline.js';
 import { volumeToNifti } from './nifti_write.js';
 import { encodeVideo, probeEncoders } from './encode.js';
@@ -17,6 +18,7 @@ import { drawFrame, drawAnnotation, sliceLabel } from './annotate.js';
 import { Niivue } from './vendor/niivue.js';
 
 const $ = (id) => document.getElementById(id);
+const round4 = (x) => Math.round(x * 10000) / 10000;
 
 const S = {
   sources: [],
@@ -24,6 +26,9 @@ const S = {
   volume: null,
   dataNorm: null,
   colorNorm: null,
+  hist: null,
+  win: { min: 0, max: 1, lo: 0, hi: 1 },
+  rotate: 0,
   preview: { sliceIndices: [], total: 0, idx: 0 },
   playTimer: null,
   running: false,
@@ -33,8 +38,7 @@ const S = {
   nvUrl: null,
 };
 
-// Monotonic load token: only the newest folder drop / series selection commits its
-// volume, so a slower earlier read cannot overwrite a newer one.
+// Monotonic load token: only the newest folder drop / series selection commits.
 let loadGen = 0;
 
 // ---- utilities ----
@@ -71,7 +75,6 @@ async function handleFiles(fileRecs) {
     if (kind === 'dicom') dicomFiles.push(rec);
     else if (kind === 'nifti' || kind === 'mgz') volumeFiles.push({ rec, kind });
     else {
-      // Sniff extensionless files for the DICOM magic.
       try {
         const prefix = await readPrefix(rec.file, 200);
         if (sniffDicom(new Uint8Array(prefix))) dicomFiles.push(rec);
@@ -80,7 +83,6 @@ async function handleFiles(fileRecs) {
   }
 
   const sources = [];
-
   if (dicomFiles.length) {
     const headers = [];
     const byName = new Map();
@@ -88,13 +90,10 @@ async function handleFiles(fileRecs) {
       try {
         const prefix = await readPrefix(rec.file);
         const h = readDicomHeader(prefix, rec.name);
-        // Skip non-image DICOM such as a DICOMDIR index (no Rows/Columns).
-        if (!h.rows || !h.cols) continue;
+        if (!h.rows || !h.cols) continue; // skip DICOMDIR / non-image DICOM
         headers.push(h);
         byName.set(rec.name, rec);
-      } catch (e) {
-        // Skip unreadable/compressed files at grouping time; surfaced later if selected.
-      }
+      } catch (_) { /* skip unreadable/compressed at grouping time */ }
     }
     if (headers.length) {
       const { series, defaultIndex } = groupSeries(headers);
@@ -112,23 +111,14 @@ async function handleFiles(fileRecs) {
       });
     }
   }
-
   for (let i = 0; i < volumeFiles.length; i++) {
     const { rec, kind } = volumeFiles[i];
-    sources.push({
-      id: `vol-${i}`,
-      kind,
-      label: rec.name,
-      recs: [rec],
-    });
+    sources.push({ id: `vol-${i}`, kind, label: rec.name, recs: [rec] });
   }
 
-  if (!sources.length) {
-    setStatus('No readable DICOM, NIfTI, or MGZ files found.', true);
-    return;
-  }
+  if (!sources.length) { setStatus('No readable DICOM, NIfTI, or MGZ files found.', true); return; }
+  if (gen !== loadGen) return;
 
-  if (gen !== loadGen) return; // a newer drop superseded this one
   S.sources = sources;
   renderSeries(sources);
   const def = sources.find((s) => s.isDefault) || sources[0];
@@ -203,17 +193,14 @@ async function selectSource(id) {
     let volume;
     if (src.kind === 'dicom-series') {
       const files = [];
-      for (const rec of src.recs) {
-        // eslint-disable-next-line no-await-in-loop
-        files.push({ name: rec.name, buffer: await rec.file.arrayBuffer() });
-      }
+      for (const rec of src.recs) files.push({ name: rec.name, buffer: await rec.file.arrayBuffer() });
       volume = readDicomSeries(files);
     } else if (src.kind === 'nifti') {
       volume = await readNifti(await src.recs[0].file.arrayBuffer(), src.label);
     } else if (src.kind === 'mgz') {
       volume = await readMgz(await src.recs[0].file.arrayBuffer(), src.label);
     }
-    if (gen !== loadGen) return; // a newer selection superseded this one
+    if (gen !== loadGen) return;
     S.volume = volume;
     S.volumeBase = baseName(src.label);
     onVolumeLoaded();
@@ -227,8 +214,9 @@ function onVolumeLoaded() {
   const vol = S.volume;
   S.dataNorm = vol.channels === 1 ? normalizeParams(vol) : null;
   S.colorNorm = null;
+  S.rotate = 0;
+  $('rotateBtn').textContent = 'Rotate 90°';
 
-  // Orientation options.
   const sel = $('orientation');
   if (!sel.options.length) {
     for (const o of ORIENTATIONS) {
@@ -240,14 +228,10 @@ function onVolumeLoaded() {
     sel.value = 'sagittal';
   }
 
-  // Window defaults and color visibility.
-  $('grayWindow').classList.toggle('hidden', vol.channels !== 1);
-  $('colorNormRow').classList.toggle('hidden', vol.channels !== 3);
-  if (vol.channels === 1 && S.dataNorm) {
-    $('winMin').value = round4(S.dataNorm.min);
-    $('winMax').value = round4(S.dataNorm.max);
-    $('useWindow').checked = false;
-  }
+  const isColor = vol.channels === 3;
+  $('colorNormRow').classList.toggle('hidden', !isColor);
+  setWindowControlsVisible(!isColor);
+  if (!isColor) { computeHistogram(vol); drawHistogram(); }
 
   $('optionsPanel').classList.remove('hidden');
   $('resultPanel').classList.add('hidden');
@@ -256,8 +240,6 @@ function onVolumeLoaded() {
   probeAndSetFormats();
   refreshRange();
 }
-
-function round4(x) { return Math.round(x * 10000) / 10000; }
 
 // ---- NiiVue viewer ----
 async function loadIntoViewer(vol) {
@@ -277,11 +259,128 @@ async function loadIntoViewer(vol) {
     await S.nv.loadVolumes([{ url, name: 'preview.nii' }]);
     try { S.nv.setSliceType(S.nv.sliceTypeMultiplanar); } catch (_) { /* ignore */ }
     try { S.nv.resizeListener(); } catch (_) { /* ignore */ }
-    note.textContent = `${notePrefix}Drag with the right mouse button to window, then click "Use window from viewer".`;
+    syncNvWindow();
+    note.textContent = `${notePrefix}Set the window with the histogram below.`;
     setTimeout(() => { if (S.nvUrl === url) { URL.revokeObjectURL(url); S.nvUrl = null; } }, 4000);
   } catch (e) {
-    note.textContent = `${notePrefix}3D viewer unavailable in this browser (no WebGL). Preview still works.`;
+    note.textContent = `${notePrefix}3D viewer unavailable in this browser (no WebGL). Windowing and preview still work.`;
   }
+}
+
+function syncNvWindow() {
+  try {
+    const v = S.nv && S.nv.volumes && S.nv.volumes[0];
+    if (v && S.volume && S.volume.channels === 1) {
+      v.cal_min = S.win.lo;
+      v.cal_max = S.win.hi;
+      S.nv.updateGLVolume();
+    }
+  } catch (_) { /* ignore */ }
+}
+
+// ---- histogram windowing ----
+function setWindowControlsVisible(show) {
+  for (const el of [document.querySelector('.win-head'), $('hist'), document.querySelector('.win-readout')]) {
+    if (el) el.classList.toggle('hidden', !show);
+  }
+}
+
+function computeHistogram(vol) {
+  if (vol.channels !== 1) { S.hist = null; return; }
+  const mn = S.dataNorm.min;
+  const mx = S.dataNorm.max > mn ? S.dataNorm.max : mn + 1;
+  const nb = 128;
+  const bins = new Float64Array(nb);
+  const data = vol.data;
+  const n = data.length;
+  const step = Math.max(1, Math.floor(n / 300000));
+  const inv = nb / (mx - mn);
+  for (let i = 0; i < n; i += step) {
+    let b = Math.floor((data[i] - mn) * inv);
+    if (b < 0) b = 0; else if (b >= nb) b = nb - 1;
+    bins[b]++;
+  }
+  let peak = 0;
+  for (let i = 0; i < nb; i++) { bins[i] = Math.log1p(bins[i]); if (bins[i] > peak) peak = bins[i]; }
+  S.hist = { bins, nb, min: mn, max: mx, peak: peak || 1 };
+  S.win = { min: mn, max: mx, lo: mn, hi: mx };
+}
+
+const HIST_PAD = 6;
+function histXOf(v) {
+  const c = $('hist');
+  const plotW = c.width - 2 * HIST_PAD;
+  return HIST_PAD + (v - S.hist.min) / (S.hist.max - S.hist.min) * plotW;
+}
+function histValueAt(x) {
+  const c = $('hist');
+  const plotW = c.width - 2 * HIST_PAD;
+  let v = S.hist.min + (x - HIST_PAD) / plotW * (S.hist.max - S.hist.min);
+  if (v < S.hist.min) v = S.hist.min;
+  if (v > S.hist.max) v = S.hist.max;
+  return v;
+}
+
+function drawHistogram() {
+  const c = $('hist');
+  if (!c || !S.hist) return;
+  const cssW = Math.max(120, Math.round(c.clientWidth || 360));
+  c.width = cssW;
+  c.height = 120;
+  const ctx = c.getContext('2d');
+  const W = c.width, H = c.height, plotH = H - 6;
+  ctx.clearRect(0, 0, W, H);
+
+  const { bins, nb, peak } = S.hist;
+  const bw = (W - 2 * HIST_PAD) / nb;
+  ctx.fillStyle = 'rgba(90,162,255,.35)';
+  for (let i = 0; i < nb; i++) {
+    const h = (bins[i] / peak) * (plotH - 4);
+    ctx.fillRect(HIST_PAD + i * bw, plotH - h, Math.max(1, bw - 0.5), h);
+  }
+
+  const xl = histXOf(S.win.lo);
+  const xh = histXOf(S.win.hi);
+  ctx.fillStyle = 'rgba(124,92,255,.12)';
+  ctx.fillRect(xl, 2, xh - xl, plotH - 2);
+  ctx.strokeStyle = '#5aa2ff';
+  ctx.lineWidth = 2;
+  ctx.fillStyle = '#5aa2ff';
+  for (const x of [xl, xh]) {
+    ctx.beginPath(); ctx.moveTo(x, 2); ctx.lineTo(x, plotH); ctx.stroke();
+    ctx.fillRect(x - 3, plotH / 2 - 9, 6, 18);
+  }
+
+  $('winLoOut').textContent = `min ${round4(S.win.lo)}`;
+  $('winHiOut').textContent = `${round4(S.win.hi)} max`;
+}
+
+let histDrag = null;
+function histPointerDown(e) {
+  if (!S.hist) return;
+  const x = e.offsetX;
+  histDrag = Math.abs(x - histXOf(S.win.lo)) <= Math.abs(x - histXOf(S.win.hi)) ? 'lo' : 'hi';
+  try { $('hist').setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
+  histApply(e);
+}
+function histApply(e) {
+  if (!histDrag) return;
+  const v = histValueAt(e.offsetX);
+  const eps = (S.win.max - S.win.min) / 1000 || 1e-6;
+  if (histDrag === 'lo') S.win.lo = Math.min(v, S.win.hi - eps);
+  else S.win.hi = Math.max(v, S.win.lo + eps);
+  applyWindow();
+}
+function applyWindow() {
+  drawHistogram();
+  drawScrub();
+  syncNvWindow();
+}
+function resetWindow() {
+  if (!S.hist) return;
+  S.win.lo = S.win.min;
+  S.win.hi = S.win.max;
+  applyWindow();
 }
 
 // ---- encoder availability ----
@@ -299,7 +398,7 @@ async function probeAndSetFormats() {
   } catch (_) { /* keep defaults */ }
 }
 
-// ---- options and preview ----
+// ---- options, frame extraction, preview ----
 function currentOptions() {
   return {
     orientation: $('orientation').value || 'sagittal',
@@ -315,13 +414,10 @@ function currentOptions() {
 
 function currentNorm(vol, colorNormalize) {
   if (vol.channels === 1) {
-    if ($('useWindow').checked) {
-      const mn = parseFloat($('winMin').value);
-      const mx = parseFloat($('winMax').value);
-      if (Number.isFinite(mn) && Number.isFinite(mx) && mx > mn) {
-        const scale = 255 / (mx - mn);
-        return { min: mn, max: mx, scale, shift: -mn * scale };
-      }
+    const { lo, hi } = S.win;
+    if (Number.isFinite(lo) && Number.isFinite(hi) && hi > lo) {
+      const scale = 255 / (hi - lo);
+      return { min: lo, max: hi, scale, shift: -lo * scale };
     }
     return S.dataNorm;
   }
@@ -332,6 +428,14 @@ function currentNorm(vol, colorNormalize) {
   return null;
 }
 
+// Extract one frame with the current normalization and rotation applied.
+function getFrame(vol, orientation, k, norm, colorNormalize) {
+  const geo = orientationGeometry(vol.dims, orientation);
+  const frame0 = extractFrame(vol, orientation, k, norm, { colorNormalize });
+  const r = rotateFrame(frame0, geo.fW, geo.fH, vol.channels, S.rotate);
+  return { frame: r.frame, fW: r.fW, fH: r.fH, channels: vol.channels, sliceIndex: k };
+}
+
 function refreshRange() {
   if (!S.volume) return;
   const opts = currentOptions();
@@ -340,8 +444,7 @@ function refreshRange() {
     const idxs = resolveSliceIndices(geo.nFrames, opts);
     S.preview.sliceIndices = idxs;
     S.preview.total = geo.nFrames;
-    S.preview.idx = Math.min(S.preview.idx, idxs.length - 1);
-    if (S.preview.idx < 0) S.preview.idx = 0;
+    S.preview.idx = Math.min(Math.max(0, S.preview.idx), idxs.length - 1);
     const slider = $('scrubSlider');
     slider.max = String(idxs.length - 1);
     slider.value = String(S.preview.idx);
@@ -362,13 +465,13 @@ function drawScrub() {
   const geo = orientationGeometry(vol.dims, opts.orientation);
   const k = S.preview.sliceIndices[S.preview.idx];
   const norm = currentNorm(vol, opts.colorNormalize);
-  const frame = extractFrame(vol, opts.orientation, k, norm, { colorNormalize: opts.colorNormalize });
+  const f = getFrame(vol, opts.orientation, k, norm, opts.colorNormalize);
   const canvas = $('scrubCanvas');
-  canvas.width = geo.fW;
-  canvas.height = geo.fH;
+  canvas.width = f.fW;
+  canvas.height = f.fH;
   const ctx = canvas.getContext('2d');
-  drawFrame(ctx, frame, geo.fW, geo.fH, vol.channels);
-  if (opts.annotate) drawAnnotation(ctx, sliceLabel(k, geo.nFrames), geo.fH);
+  drawFrame(ctx, f.frame, f.fW, f.fH, vol.channels);
+  if (opts.annotate) drawAnnotation(ctx, sliceLabel(k, geo.nFrames), f.fH);
   $('scrubLabel').textContent = `frame ${S.preview.idx + 1}/${S.preview.sliceIndices.length} (slice ${k + 1}/${geo.nFrames})`;
 }
 
@@ -387,14 +490,9 @@ function togglePlay() {
   }, 1000 / fps);
 }
 
-// ---- reconstruction choice and modals ----
+// ---- reconstruction, rotation, modals ----
 function baseOf(orientation) { return orientation.replace('_flipped', ''); }
-
-function setOrientation(value) {
-  $('orientation').value = value;
-  refreshRange();
-}
-
+function setOrientation(value) { $('orientation').value = value; refreshRange(); }
 function syncReconButtons() {
   const cur = $('orientation').value || 'sagittal';
   const base = baseOf(cur);
@@ -403,7 +501,11 @@ function syncReconButtons() {
   }
   $('flipOri').checked = cur.endsWith('_flipped');
 }
-
+function cycleRotate() {
+  S.rotate = (S.rotate + 1) % 4;
+  $('rotateBtn').textContent = S.rotate ? `Rotate 90° (${S.rotate * 90}°)` : 'Rotate 90°';
+  drawScrub();
+}
 function openPreview() {
   if (!S.volume) return;
   syncReconButtons();
@@ -411,8 +513,6 @@ function openPreview() {
   drawScrub();
 }
 function closePreview() { stopPlay(); $('previewModal').classList.add('hidden'); }
-function openHelp() { $('helpModal').classList.remove('hidden'); }
-function closeHelp() { $('helpModal').classList.add('hidden'); }
 
 // ---- generate ----
 async function generate() {
@@ -423,19 +523,12 @@ async function generate() {
   const geo = orientationGeometry(vol.dims, opts.orientation);
 
   let sliceIndices;
-  try {
-    sliceIndices = resolveSliceIndices(geo.nFrames, opts);
-  } catch (e) { setStatus(e.message, true); return; }
+  try { sliceIndices = resolveSliceIndices(geo.nFrames, opts); }
+  catch (e) { setStatus(e.message, true); return; }
 
   const norm = currentNorm(vol, opts.colorNormalize);
   const total = geo.nFrames;
-  const frameProvider = (i) => {
-    const k = sliceIndices[i];
-    return {
-      frame: extractFrame(vol, opts.orientation, k, norm, { colorNormalize: opts.colorNormalize }),
-      fW: geo.fW, fH: geo.fH, channels: vol.channels, sliceIndex: k,
-    };
-  };
+  const frameProvider = (i) => getFrame(vol, opts.orientation, sliceIndices[i], norm, opts.colorNormalize);
 
   S.running = true;
   S.stopFlag = false;
@@ -445,6 +538,7 @@ async function generate() {
   setProgress(0.001);
 
   try {
+    const first = frameProvider(0);
     const res = await encodeVideo({
       nFrames: sliceIndices.length,
       fps: opts.fps,
@@ -455,7 +549,7 @@ async function generate() {
       onProgress: setProgress,
       shouldStop: () => S.stopFlag,
     });
-    showResult(res, opts, geo, sliceIndices.length);
+    showResult(res, opts, first, sliceIndices.length);
     setStatus('Done.');
   } catch (e) {
     if (e.stopped) setStatus('Stopped.');
@@ -468,11 +562,8 @@ async function generate() {
   }
 }
 
-function showResult(res, opts, geo, nFrames) {
-  if (S.resultUrl) {
-    const old = S.resultUrl;
-    setTimeout(() => URL.revokeObjectURL(old), 4000);
-  }
+function showResult(res, opts, firstFrame, nFrames) {
+  if (S.resultUrl) { const old = S.resultUrl; setTimeout(() => URL.revokeObjectURL(old), 4000); }
   const url = URL.createObjectURL(res.blob);
   S.resultUrl = url;
   $('resultVideo').src = url;
@@ -480,9 +571,69 @@ function showResult(res, opts, geo, nFrames) {
   link.href = url;
   link.download = `${S.volumeBase}_${opts.orientation}.${res.ext}`;
   const kb = Math.round(res.blob.size / 1024);
-  $('resultInfo').textContent = `${res.codecName}, ${res.container.toUpperCase()}, ${nFrames} frames, ${geo.fW}x${geo.fH}, ${kb} KB.`;
+  $('resultInfo').textContent = `${res.codecName}, ${res.container.toUpperCase()}, ${nFrames} frames, ${firstFrame.fW}x${firstFrame.fH}, ${kb} KB.`;
   $('resultPanel').classList.remove('hidden');
 }
+
+// ---- guided tour ----
+const TOUR = [
+  { sel: '#dropZone', title: '1. Add your images', body:
+    'Drag a <b>DICOM folder</b>, a full <b>DICOMDIR</b> export, an entire <b>BIDS</b> subject-session directory, or a single <b>.nii / .nii.gz / .mgz</b> file. Nothing is uploaded; everything is read in this tab.' },
+  { sel: '#seriesPanel', title: '2. Pick a series', body:
+    'A whole directory is grouped by SeriesInstanceUID and the most likely <b>structural scan</b> is selected first. Click any series to switch.', mayHide: true },
+  { sel: '#viewerCard', title: '3. Window the volume', body:
+    'The viewer shows the loaded volume. Drag the two handles on the <b>histogram</b> to set the intensity window; it maps to 0-255 in the output. <b>Reset windowing</b> returns to the full range.' },
+  { sel: '#optionsPanel', title: '4. Set options', body:
+    'Choose the <b>orientation</b>, <b>frames per second</b>, <b>slice range</b>, output <b>format</b>, and whether to overlay slice numbers.' },
+  { sel: '#previewBtn', title: '5. Preview and reconstruct', body:
+    'Open <b>Preview</b> to see the actual frames, choose the reconstruction (<b>axial, sagittal, coronal</b>, flip), and <b>Rotate</b> the frames upright.' },
+  { sel: '#generate', title: '6. Generate and download', body:
+    'Encode the <b>MP4 or WebM</b> in the page and download it.' },
+  { sel: '.badge', title: 'Privacy', body:
+    'Your images never leave your browser. There is no upload and no server, and the app makes no external requests.' },
+];
+let tourStep = 0;
+let tourSpotEl = null;
+function tourClearSpot() { if (tourSpotEl) { tourSpotEl.classList.remove('tour-spot'); tourSpotEl = null; } }
+function tourPositionPop(el) {
+  const pop = $('tourPop');
+  pop.style.visibility = 'hidden';
+  pop.style.display = 'block';
+  const pw = pop.offsetWidth;
+  const ph = pop.offsetHeight;
+  const m = 14;
+  let top, left;
+  if (el) {
+    const r = el.getBoundingClientRect();
+    top = r.bottom + m; left = r.left;
+    if (top + ph > innerHeight - 8) top = r.top - ph - m;
+    top = Math.max(8, Math.min(top, innerHeight - ph - 8));
+    left = Math.max(8, Math.min(left, innerWidth - pw - 8));
+  } else {
+    top = Math.max(8, (innerHeight - ph) / 2);
+    left = (innerWidth - pw) / 2;
+  }
+  pop.style.top = `${top}px`;
+  pop.style.left = `${left}px`;
+  pop.style.visibility = 'visible';
+}
+function showTourStep(i) {
+  tourClearSpot();
+  tourStep = Math.max(0, Math.min(TOUR.length - 1, i));
+  const s = TOUR[tourStep];
+  const el = document.querySelector(s.sel);
+  const visible = !!(el && el.offsetParent !== null && el.getClientRects().length);
+  $('tourStepNo').textContent = `Step ${tourStep + 1} of ${TOUR.length}`;
+  $('tourTitle').textContent = s.title;
+  $('tourBody').innerHTML = s.body + (!visible && s.mayHide ? '<br><span class="note">(this appears once you load a directory with more than one series)</span>' : '');
+  $('tourBack').style.visibility = tourStep === 0 ? 'hidden' : 'visible';
+  $('tourNext').textContent = tourStep === TOUR.length - 1 ? 'Done' : 'Next';
+  if (visible) { el.classList.add('tour-spot'); tourSpotEl = el; el.scrollIntoView({ block: 'center' }); }
+  tourPositionPop(visible ? el : null);
+  $('tourNext').focus();
+}
+function startTour() { $('tour').classList.remove('hidden'); showTourStep(0); }
+function endTour() { tourClearSpot(); $('tour').classList.add('hidden'); }
 
 // ---- wire up ----
 function init() {
@@ -492,10 +643,8 @@ function init() {
   dz.addEventListener('drop', async (e) => {
     e.preventDefault();
     dz.classList.remove('drag');
-    const recs = await collectFromDrop(e.dataTransfer);
-    handleFiles(recs);
+    handleFiles(await collectFromDrop(e.dataTransfer));
   });
-
   $('pickDir').addEventListener('change', (e) => handleFiles(collectFromPicker(e.target.files)));
   $('pickFiles').addEventListener('change', (e) => handleFiles(collectFromPicker(e.target.files)));
 
@@ -505,34 +654,22 @@ function init() {
   }
   $('annotate').addEventListener('change', drawScrub);
   $('colorNormalize').addEventListener('change', () => { S.colorNorm = null; drawScrub(); });
-  $('useWindow').addEventListener('change', drawScrub);
-  for (const id of ['winMin', 'winMax']) $(id).addEventListener('input', () => { if ($('useWindow').checked) drawScrub(); });
 
-  $('syncWindow').addEventListener('click', () => {
-    try {
-      const v = S.nv && S.nv.volumes && S.nv.volumes[0];
-      if (v && Number.isFinite(v.cal_min) && Number.isFinite(v.cal_max)) {
-        $('winMin').value = round4(v.cal_min);
-        $('winMax').value = round4(v.cal_max);
-        $('useWindow').checked = true;
-        drawScrub();
-      }
-    } catch (_) { /* ignore */ }
-  });
+  // Histogram windowing.
+  $('hist').addEventListener('pointerdown', histPointerDown);
+  $('hist').addEventListener('pointermove', histApply);
+  $('hist').addEventListener('pointerup', () => { histDrag = null; });
+  $('hist').addEventListener('pointercancel', () => { histDrag = null; });
+  $('resetWindow').addEventListener('click', resetWindow);
 
-  $('scrubSlider').addEventListener('input', (e) => {
-    S.preview.idx = parseInt(e.target.value, 10) || 0;
-    drawScrub();
-  });
+  $('scrubSlider').addEventListener('input', (e) => { S.preview.idx = parseInt(e.target.value, 10) || 0; drawScrub(); });
   $('playBtn').addEventListener('click', togglePlay);
   $('generate').addEventListener('click', generate);
   $('stop').addEventListener('click', () => { S.stopFlag = true; });
 
-  // Preview modal, reconstruction buttons, help.
   $('previewBtn').addEventListener('click', openPreview);
   $('previewClose').addEventListener('click', closePreview);
-  $('helpBtn').addEventListener('click', openHelp);
-  $('helpClose').addEventListener('click', closeHelp);
+  $('rotateBtn').addEventListener('click', cycleRotate);
   for (const btn of document.querySelectorAll('.btn.ori')) {
     btn.addEventListener('click', () => {
       const flip = $('flipOri').checked;
@@ -543,14 +680,30 @@ function init() {
     const base = baseOf($('orientation').value || 'sagittal');
     setOrientation($('flipOri').checked ? `${base}_flipped` : base);
   });
-  for (const id of ['previewModal', 'helpModal']) {
-    $(id).addEventListener('click', (e) => { if (e.target === $(id)) $(id).classList.add('hidden'); });
-  }
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closePreview(); closeHelp(); } });
+  $('previewModal').addEventListener('click', (e) => { if (e.target === $('previewModal')) closePreview(); });
 
-  // Show the tutorial once on first visit.
+  // Tour.
+  $('tutorialBtn').addEventListener('click', startTour);
+  $('tourNext').addEventListener('click', () => { tourStep === TOUR.length - 1 ? endTour() : showTourStep(tourStep + 1); });
+  $('tourBack').addEventListener('click', () => showTourStep(tourStep - 1));
+  $('tourSkip').addEventListener('click', endTour);
+  window.addEventListener('resize', () => {
+    if (!$('tour').classList.contains('hidden')) tourPositionPop(tourSpotEl);
+    if (S.volume && S.volume.channels === 1) drawHistogram();
+    drawScrub();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (!$('tour').classList.contains('hidden')) {
+      if (e.key === 'Escape') endTour();
+      else if (e.key === 'ArrowRight') { tourStep === TOUR.length - 1 ? endTour() : showTourStep(tourStep + 1); }
+      else if (e.key === 'ArrowLeft') showTourStep(tourStep - 1);
+      return;
+    }
+    if (e.key === 'Escape') closePreview();
+  });
+
   try {
-    if (!localStorage.getItem('d2v_seen_help')) { openHelp(); localStorage.setItem('d2v_seen_help', '1'); }
+    if (!localStorage.getItem('d2v_seen_tour')) { startTour(); localStorage.setItem('d2v_seen_tour', '1'); }
   } catch (_) { /* storage unavailable */ }
 }
 

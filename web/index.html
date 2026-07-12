@@ -10,81 +10,71 @@
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">
-      <h1>DICOM2Vid</h1>
-      <p class="tagline">Turn a DICOM, NIfTI, or MGZ volume into a scrolling video, entirely in your browser.</p>
-    </div>
-    <div class="top-actions">
-      <button id="helpBtn" class="btn small" type="button">Help and tutorial</button>
-      <div class="privacy" title="No upload, no server. Processing happens in this tab.">
-        Your images never leave your browser
+  <header>
+    <div class="head-in">
+      <div class="mark"><span>▶</span></div>
+      <div>
+        <h1>DICOM<span class="g">2Vid</span></h1>
+        <div class="tag">Turn a DICOM, NIfTI, or MGZ volume into a scrolling video, entirely in your browser.</div>
       </div>
+      <span class="badge" title="No upload, no server. Processing happens in this tab.">Your images never leave your browser</span>
+      <button class="tutbtn" id="tutorialBtn" type="button" title="Step-by-step walkthrough of the app.">Tutorial</button>
     </div>
   </header>
 
-  <main class="layout">
-    <section class="controls">
-      <div id="dropZone" class="dropzone">
-        <p><strong>Drop a DICOM folder here.</strong></p>
-        <p class="muted small">A full DICOMDIR export (a CD/DVD folder with a DICOMDIR index and
-          extensionless files) works too, as does an entire BIDS subject-session directory, or a
-          single .nii / .nii.gz / .mgz file.</p>
-        <div class="pick-row">
-          <label class="btn">Choose folder
-            <input id="pickDir" type="file" webkitdirectory directory multiple hidden>
-          </label>
-          <label class="btn">Choose files
-            <input id="pickFiles" type="file" multiple hidden>
-          </label>
+  <main>
+    <div class="col">
+      <div class="card">
+        <h2>Input</h2>
+        <div id="dropZone">
+          <p><strong>Drop a DICOM folder here.</strong></p>
+          <p class="small">A full DICOMDIR export (a CD/DVD folder with a DICOMDIR index and
+            extensionless files) works too, as does an entire BIDS subject-session directory, or a
+            single .nii / .nii.gz / .mgz file.</p>
+          <div class="pick-row">
+            <label class="btn secondary">Choose folder
+              <input id="pickDir" type="file" webkitdirectory directory multiple hidden>
+            </label>
+            <label class="btn secondary">Choose files
+              <input id="pickFiles" type="file" multiple hidden>
+            </label>
+          </div>
+          <p class="small">Nothing is uploaded. Compressed DICOM (JPEG/JPEG2000) is not supported; convert it locally first.</p>
         </div>
-        <p class="muted small">Nothing is uploaded. Compressed DICOM (JPEG/JPEG2000) is not supported; convert it locally first.</p>
       </div>
 
-      <div class="panel info-pane">
-        <h2>How it works</h2>
-        <ol class="steps">
-          <li>Drop a folder or file. A whole directory is grouped into series.</li>
-          <li>Pick the series to render (the likely structural scan is chosen first).</li>
-          <li>Window the volume in the viewer, then click <strong>Preview</strong> to choose the
-            reconstruction (axial, sagittal, coronal) and see the video.</li>
-          <li>Click <strong>Generate video</strong> and download the MP4 or WebM.</li>
-        </ol>
-        <p class="muted small">Your images never leave your browser. There is no upload and no server.</p>
-      </div>
-
-      <div id="seriesPanel" class="panel hidden">
-        <h2>Series <span class="i" tabindex="0" role="img" aria-label="info"
-          title="Files are grouped by SeriesInstanceUID. The most likely structural scan (for example a T1w) is selected first; pick any other.">i</span></h2>
+      <div id="seriesPanel" class="card hidden">
+        <h2>Series <span class="i" tabindex="0" role="button" aria-label="info about series"
+          data-tip="Files are grouped by SeriesInstanceUID. The most likely structural scan (for example a T1w) is selected first; pick any other.">i</span></h2>
         <div id="seriesList" class="series-list"></div>
       </div>
 
-      <div id="optionsPanel" class="panel hidden">
+      <div id="optionsPanel" class="card hidden">
         <h2>Video options</h2>
         <div class="grid2">
           <label>Orientation
-            <span class="i" tabindex="0" role="img" aria-label="info"
-              title="How the stack is resliced. Same as DICOM2vid.py: sagittal, coronal, axial and their flipped variants. You can also set this with the buttons in Preview.">i</span>
+            <span class="i" tabindex="0" role="button" aria-label="info about orientation"
+              data-tip="How the stack is resliced. Same as DICOM2vid.py: sagittal, coronal, axial and their flipped variants. You can also set this with the buttons in Preview.">i</span>
             <select id="orientation"></select>
           </label>
           <label>Frames per second
-            <span class="i" tabindex="0" role="img" aria-label="info" title="Playback speed of the output video. Default 20.">i</span>
+            <span class="i" tabindex="0" role="button" aria-label="info about fps" data-tip="Playback speed of the output video. Default 20.">i</span>
             <input id="fps" type="number" min="1" max="120" step="1" value="20">
           </label>
           <label>Start slice
-            <span class="i" tabindex="0" role="img" aria-label="info" title="First slice to include (0-based). Blank means the first slice. Negative counts from the end.">i</span>
+            <span class="i" tabindex="0" role="button" aria-label="info about start slice" data-tip="First slice to include (0-based). Blank means the first slice. Negative counts from the end.">i</span>
             <input id="startSlice" type="number" step="1" placeholder="0">
           </label>
           <label>End slice (exclusive)
-            <span class="i" tabindex="0" role="img" aria-label="info" title="Stop before this slice. Blank means all slices. Negative counts from the end.">i</span>
+            <span class="i" tabindex="0" role="button" aria-label="info about end slice" data-tip="Stop before this slice. Blank means all slices. Negative counts from the end.">i</span>
             <input id="endSlice" type="number" step="1" placeholder="all">
           </label>
           <label>Slice step
-            <span class="i" tabindex="0" role="img" aria-label="info" title="Take every Nth slice. Use values above 1 to subsample a long stack.">i</span>
+            <span class="i" tabindex="0" role="button" aria-label="info about slice step" data-tip="Take every Nth slice. Use values above 1 to subsample a long stack.">i</span>
             <input id="sliceStep" type="number" min="1" step="1" value="1">
           </label>
           <label>Format
-            <span class="i" tabindex="0" role="img" aria-label="info" title="MP4 (H.264) or WebM (VP9). The app falls back automatically if your browser lacks one.">i</span>
+            <span class="i" tabindex="0" role="button" aria-label="info about format" data-tip="MP4 (H.264) or WebM (VP9). The app falls back automatically if your browser lacks one.">i</span>
             <select id="format">
               <option value="mp4">MP4 (H.264)</option>
               <option value="webm">WebM (VP9)</option>
@@ -93,63 +83,61 @@
         </div>
 
         <label class="check"><input id="annotate" type="checkbox"> Overlay slice numbers
-          <span class="i" tabindex="0" role="img" aria-label="info" title="Draw 'Slice N/total' in the corner of each frame, like the --annotate-slices option.">i</span>
+          <span class="i" tabindex="0" role="button" aria-label="info about annotation" data-tip="Draw 'Slice N/total' in the corner of each frame, like the --annotate-slices option.">i</span>
         </label>
 
-        <div id="grayWindow" class="window-row">
-          <label class="check"><input id="useWindow" type="checkbox"> Use a window
-            <span class="i" tabindex="0" role="img" aria-label="info" title="Map this intensity window to 0-255 instead of the full min/max. Set it here or window in the viewer and click 'Use window from viewer'.">i</span>
-          </label>
-          <div class="grid2">
-            <label>Window min <input id="winMin" type="number" step="any"></label>
-            <label>Window max <input id="winMax" type="number" step="any"></label>
-          </div>
-          <button id="syncWindow" class="btn small" type="button">Use window from viewer</button>
-        </div>
-
-        <label id="colorNormRow" class="check hidden"><input id="colorNormalize" type="checkbox"> Normalize color channels (per channel min/max)
-          <span class="i" tabindex="0" role="img" aria-label="info" title="For RGB inputs such as color-FA. Off keeps the original 8-bit colors; on rescales each channel.">i</span>
+        <label id="colorNormRow" class="check hidden"><input id="colorNormalize" type="checkbox"> Normalize color channels (per channel)
+          <span class="i" tabindex="0" role="button" aria-label="info about color normalize" data-tip="For RGB inputs such as color-FA. Off keeps the original 8-bit colors; on rescales each channel.">i</span>
         </label>
 
         <div class="actions">
-          <button id="previewBtn" class="btn" type="button">Preview</button>
-          <button id="generate" class="btn primary" type="button">Generate video</button>
-          <button id="stop" class="btn hidden" type="button">Stop</button>
+          <button id="previewBtn" class="secondary" type="button">Preview</button>
+          <button id="generate" type="button">Generate video</button>
+          <button id="stop" class="secondary hidden" type="button">Stop</button>
         </div>
         <div id="progressWrap" class="progress hidden"><div id="progressBar"></div></div>
         <div id="status" class="status" role="status" aria-live="polite"></div>
 
         <div id="resultPanel" class="result hidden">
           <video id="resultVideo" controls loop playsinline></video>
-          <a id="downloadLink" class="btn primary" download>Download video</a>
-          <p id="resultInfo" class="muted small"></p>
+          <a id="downloadLink" class="btn" download>Download video</a>
+          <p id="resultInfo" class="small note"></p>
         </div>
       </div>
-    </section>
+    </div>
 
-    <section class="viewer">
-      <div class="viewer-head">
+    <div class="col viewer-col">
+      <div id="viewerCard" class="card">
         <h2>Volume viewer
-          <span class="i" tabindex="0" role="img" aria-label="info" title="A NiiVue view of the loaded volume for quality control and windowing. Drag with the right mouse button to adjust the window, then click 'Use window from viewer'.">i</span>
+          <span class="i" tabindex="0" role="button" aria-label="info about the viewer"
+            data-tip="A NiiVue view of the loaded volume for quality control. Set the display window below with the histogram; it applies to the output video too.">i</span>
         </h2>
+        <div class="nv-wrap"><canvas id="nvCanvas"></canvas></div>
+        <p id="nvNote" class="small note"></p>
+
+        <div class="win-head">
+          <h3>Window
+            <span class="i" tabindex="0" role="button" aria-label="info about windowing"
+              data-tip="Drag the two handles on the histogram to set the intensity window. It maps to 0-255 in the output. Grayscale only.">i</span>
+          </h3>
+          <button id="resetWindow" class="secondary small" type="button">Reset windowing</button>
+        </div>
+        <canvas id="hist"></canvas>
+        <div class="win-readout"><span id="winLoOut">-</span><span id="winHiOut">-</span></div>
       </div>
-      <div class="nv-wrap">
-        <canvas id="nvCanvas"></canvas>
-      </div>
-      <p id="nvNote" class="muted small"></p>
-    </section>
+    </div>
   </main>
 
-  <footer class="foot">
+  <footer>
     <p>Based on <code>DICOM2vid.py</code>. Runs fully client-side. No analytics, no external requests.</p>
   </footer>
 
-  <!-- Preview modal: the actual video frames plus reconstruction choice. -->
+  <!-- Preview modal: the actual video frames, reconstruction choice, and rotation. -->
   <div id="previewModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Video preview">
     <div class="modal-box">
       <div class="modal-head">
         <h2>Video preview</h2>
-        <button id="previewClose" class="btn small" type="button">Close</button>
+        <button id="previewClose" class="secondary small" type="button">Close</button>
       </div>
       <div class="recon-row">
         <span class="recon-label">Reconstruction:</span>
@@ -157,49 +145,32 @@
         <button class="btn small ori" data-ori="sagittal" type="button">Sagittal</button>
         <button class="btn small ori" data-ori="coronal" type="button">Coronal</button>
         <label class="check inline"><input id="flipOri" type="checkbox"> Flip</label>
+        <button id="rotateBtn" class="secondary small" type="button" title="Rotate the frames 90 degrees clockwise">Rotate 90&deg;</button>
       </div>
       <div class="scrub-wrap">
         <canvas id="scrubCanvas" class="scrub"></canvas>
       </div>
       <div class="scrub-controls">
-        <button id="playBtn" class="btn small" type="button">Play</button>
+        <button id="playBtn" class="secondary small" type="button">Play</button>
         <input id="scrubSlider" type="range" min="0" max="0" value="0" step="1">
-        <span id="scrubLabel" class="muted small"></span>
+        <span id="scrubLabel" class="small note"></span>
       </div>
-      <p class="muted small">This is exactly what the video will contain. Set the reconstruction, then Generate.</p>
+      <p class="small note">This is exactly what the video will contain. Set the reconstruction and rotation, then Generate.</p>
     </div>
   </div>
 
-  <!-- Help and tutorial modal. -->
-  <div id="helpModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Help and tutorial">
-    <div class="modal-box">
-      <div class="modal-head">
-        <h2>DICOM2Vid tutorial</h2>
-        <button id="helpClose" class="btn small" type="button">Close</button>
+  <!-- Guided tour. -->
+  <div id="tour" class="hidden">
+    <div id="tourBlock"></div>
+    <div id="tourPop" role="dialog" aria-modal="true" aria-label="Tutorial step">
+      <div id="tourStepNo"></div>
+      <h3 id="tourTitle"></h3>
+      <div id="tourBody"></div>
+      <div id="tourBtns">
+        <button id="tourBack" class="secondary" type="button">Back</button>
+        <button id="tourNext" type="button">Next</button>
+        <button id="tourSkip" class="secondary" type="button">Skip</button>
       </div>
-      <ol class="steps">
-        <li><strong>Load images.</strong> Drag in a DICOM folder, a full DICOMDIR export, an entire
-          BIDS subject-session directory, or a single .nii / .nii.gz / .mgz file. Nothing is
-          uploaded; everything is read in this tab.</li>
-        <li><strong>Pick a series.</strong> A whole directory is grouped by SeriesInstanceUID and the
-          most likely structural scan is selected first. Click any series to switch.</li>
-        <li><strong>Window the volume.</strong> Use the viewer on the right for quality control. Drag
-          with the right mouse button to set the window, then click "Use window from viewer" to apply
-          it to the output.</li>
-        <li><strong>Preview.</strong> Click Preview to see the actual video frames and choose the
-          reconstruction: axial, sagittal, coronal, and their flipped variants.</li>
-        <li><strong>Generate and download.</strong> Set frames per second, slice range, and whether to
-          overlay slice numbers, then Generate the MP4 or WebM and download it.</li>
-      </ol>
-      <h2>Supported inputs</h2>
-      <ul class="steps">
-        <li>DICOM: single-frame series and enhanced multiframe, grayscale and RGB (for example
-          color-FA maps). Uncompressed only; convert compressed DICOM locally first.</li>
-        <li>NIfTI (.nii / .nii.gz) and FreeSurfer MGZ. A 4D series uses its first volume.</li>
-      </ul>
-      <h2>Privacy</h2>
-      <p class="muted small">Your images never leave your browser. There is no upload and no server,
-        and the app makes no external network requests. A strict Content-Security-Policy enforces this.</p>
     </div>
   </div>
 

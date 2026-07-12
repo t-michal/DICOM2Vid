@@ -179,6 +179,31 @@ export function colorNormalizeParams(vol) {
   };
 }
 
+// Rotate a frame clockwise by q quarter-turns (0..3). Returns { frame, fW, fH }.
+// The reference orientations are pure array ops, so some views come out on their
+// side; this lets the user set the output upright without changing parity.
+export function rotateFrame(frame, fW, fH, channels, q) {
+  q = ((q % 4) + 4) % 4;
+  if (q === 0) return { frame, fW, fH };
+  let src = frame;
+  let w = fW;
+  let h = fH;
+  for (let t = 0; t < q; t++) {
+    const nw = h; // 90 degrees clockwise: new width is the old height
+    const nh = w;
+    const out = new Uint8ClampedArray(nw * nh * channels);
+    for (let y = 0; y < nh; y++) {
+      for (let x = 0; x < nw; x++) {
+        const si = ((h - 1 - x) * w + y) * channels; // in(row=h-1-x, col=y)
+        const di = (y * nw + x) * channels;
+        for (let k = 0; k < channels; k++) out[di + k] = src[si + k];
+      }
+    }
+    src = out; w = nw; h = nh;
+  }
+  return { frame: src, fW: w, fH: h };
+}
+
 // Build the full selected frame stack. Returns:
 //   { frames: Uint8ClampedArray (nSelected * fH * fW * channels),
 //     nFrames, fH, fW, channels, sliceIndices, total }
