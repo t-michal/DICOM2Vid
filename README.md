@@ -8,6 +8,7 @@ on your machine, and the original Python command-line script.
 
 Live site (once GitHub Pages is enabled): https://thomshaw92.github.io/DICOM2Vid/
 
+### please note, this repo was written partly with Claude AI, and may contain errors. 
 Drag in a DICOM folder, or a `.nii` / `.nii.gz` / `.mgz` file. Pick the
 orientation, frame rate, slice range, and whether to overlay slice numbers, then
 preview and download the video. It reads the images, windows and reslices them,
