@@ -1,0 +1,14 @@
+{
+  "name": "dicom2vid-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Client-side, in-browser DICOM/NIfTI/MGZ to video tool",
+  "scripts": {
+    "test": "node --test tools/test/",
+    "serve": "python3 -m http.server 8000 --directory web"
+  },
+  "devDependencies": {
+    "playwright": "^1.61.1"
+  }
+}

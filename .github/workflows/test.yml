@@ -1,0 +1,48 @@
+name: test
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  parity:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install reference dependencies
+        run: pip install -r requirements.txt nibabel
+      - name: Generate phantoms and goldens
+        run: |
+          python tools/gen_phantom.py
+          python tools/gen_reference.py
+      - name: Run parity and reader tests
+        run: node --test tools/test/
+
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install reference dependencies
+        run: pip install -r requirements.txt nibabel
+      - name: Generate phantoms and goldens
+        run: |
+          python tools/gen_phantom.py
+          python tools/gen_reference.py
+      - name: Install Playwright
+        run: |
+          npm install
+          npx playwright install --with-deps chromium
+      - name: Browser smoke test
+        run: node tools/browser/smoke.mjs
