@@ -88,6 +88,8 @@ async function handleFiles(fileRecs) {
       try {
         const prefix = await readPrefix(rec.file);
         const h = readDicomHeader(prefix, rec.name);
+        // Skip non-image DICOM such as a DICOMDIR index (no Rows/Columns).
+        if (!h.rows || !h.cols) continue;
         headers.push(h);
         byName.set(rec.name, rec);
       } catch (e) {
@@ -260,10 +262,12 @@ function round4(x) { return Math.round(x * 10000) / 10000; }
 // ---- NiiVue viewer ----
 async function loadIntoViewer(vol) {
   const note = $('nvNote');
+  const notePrefix = vol.meta && vol.meta.note ? `${vol.meta.note}. ` : '';
   try {
     if (!S.nv) {
       S.nv = new Niivue({ backColor: [0, 0, 0, 1], show3Dcrosshair: true, isColorbar: false });
       await S.nv.attachToCanvas($('nvCanvas'));
+      window.addEventListener('resize', () => { try { S.nv.resizeListener(); } catch (_) { /* ignore */ } });
     }
     const buf = volumeToNifti(vol);
     if (S.nvUrl) { URL.revokeObjectURL(S.nvUrl); S.nvUrl = null; }
@@ -271,10 +275,12 @@ async function loadIntoViewer(vol) {
     const url = URL.createObjectURL(blob);
     S.nvUrl = url;
     await S.nv.loadVolumes([{ url, name: 'preview.nii' }]);
-    note.textContent = 'Right-drag to window. Click "Use window from viewer" to apply it.';
+    try { S.nv.setSliceType(S.nv.sliceTypeMultiplanar); } catch (_) { /* ignore */ }
+    try { S.nv.resizeListener(); } catch (_) { /* ignore */ }
+    note.textContent = `${notePrefix}Drag with the right mouse button to window, then click "Use window from viewer".`;
     setTimeout(() => { if (S.nvUrl === url) { URL.revokeObjectURL(url); S.nvUrl = null; } }, 4000);
   } catch (e) {
-    note.textContent = '3D viewer unavailable in this browser (no WebGL). The frame preview on the right still works.';
+    note.textContent = `${notePrefix}3D viewer unavailable in this browser (no WebGL). Preview still works.`;
   }
 }
 
@@ -342,6 +348,7 @@ function refreshRange() {
     $('generate').disabled = false;
     setStatus('');
     drawScrub();
+    syncReconButtons();
   } catch (e) {
     $('generate').disabled = true;
     setStatus(e.message, true);
@@ -379,6 +386,33 @@ function togglePlay() {
     drawScrub();
   }, 1000 / fps);
 }
+
+// ---- reconstruction choice and modals ----
+function baseOf(orientation) { return orientation.replace('_flipped', ''); }
+
+function setOrientation(value) {
+  $('orientation').value = value;
+  refreshRange();
+}
+
+function syncReconButtons() {
+  const cur = $('orientation').value || 'sagittal';
+  const base = baseOf(cur);
+  for (const btn of document.querySelectorAll('.btn.ori')) {
+    btn.classList.toggle('active', btn.dataset.ori === base);
+  }
+  $('flipOri').checked = cur.endsWith('_flipped');
+}
+
+function openPreview() {
+  if (!S.volume) return;
+  syncReconButtons();
+  $('previewModal').classList.remove('hidden');
+  drawScrub();
+}
+function closePreview() { stopPlay(); $('previewModal').classList.add('hidden'); }
+function openHelp() { $('helpModal').classList.remove('hidden'); }
+function closeHelp() { $('helpModal').classList.add('hidden'); }
 
 // ---- generate ----
 async function generate() {
@@ -493,6 +527,31 @@ function init() {
   $('playBtn').addEventListener('click', togglePlay);
   $('generate').addEventListener('click', generate);
   $('stop').addEventListener('click', () => { S.stopFlag = true; });
+
+  // Preview modal, reconstruction buttons, help.
+  $('previewBtn').addEventListener('click', openPreview);
+  $('previewClose').addEventListener('click', closePreview);
+  $('helpBtn').addEventListener('click', openHelp);
+  $('helpClose').addEventListener('click', closeHelp);
+  for (const btn of document.querySelectorAll('.btn.ori')) {
+    btn.addEventListener('click', () => {
+      const flip = $('flipOri').checked;
+      setOrientation(flip ? `${btn.dataset.ori}_flipped` : btn.dataset.ori);
+    });
+  }
+  $('flipOri').addEventListener('change', () => {
+    const base = baseOf($('orientation').value || 'sagittal');
+    setOrientation($('flipOri').checked ? `${base}_flipped` : base);
+  });
+  for (const id of ['previewModal', 'helpModal']) {
+    $(id).addEventListener('click', (e) => { if (e.target === $(id)) $(id).classList.add('hidden'); });
+  }
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closePreview(); closeHelp(); } });
+
+  // Show the tutorial once on first visit.
+  try {
+    if (!localStorage.getItem('d2v_seen_help')) { openHelp(); localStorage.setItem('d2v_seen_help', '1'); }
+  } catch (_) { /* storage unavailable */ }
 }
 
 init();

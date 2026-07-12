@@ -127,9 +127,24 @@ async function main() {
     else fail(`color path: channels ${formats.colorChannels}, size ${formats.colorSize}`);
 
     // 3. Full UI flow.
+    // The tutorial auto-opens on first visit.
+    if (await page.locator('#helpModal').isVisible()) ok('tutorial shows on first visit');
+    else fail('tutorial did not auto-open on first visit');
+    await page.click('#helpClose');
+
     const files = fs.readdirSync(dicomDir).filter((n) => n.endsWith('.dcm')).map((n) => path.join(dicomDir, n));
     await page.setInputFiles('#pickFiles', files);
     await page.waitForSelector('#optionsPanel:not(.hidden)', { timeout: 10000 });
+
+    // Preview modal and reconstruction buttons.
+    await page.click('#previewBtn');
+    await page.waitForSelector('#previewModal:not(.hidden)', { timeout: 5000 });
+    await page.click('.btn.ori[data-ori=coronal]');
+    const oriAfter = await page.inputValue('#orientation');
+    if (oriAfter === 'coronal') ok('preview reconstruction buttons set orientation');
+    else fail(`recon button did not set orientation (got ${oriAfter})`);
+    await page.click('#previewClose');
+
     await page.selectOption('#orientation', 'sagittal');
     await page.selectOption('#format', 'webm');
     const scrubLabel = await page.textContent('#scrubLabel');

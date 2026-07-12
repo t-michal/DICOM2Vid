@@ -55,7 +55,9 @@ export async function readNifti(arrayBuffer, name = 'image.nii') {
   const ndim = dim[0];
   const nx = dim[1] || 1, ny = dim[2] || 1, nz = dim[3] || 1, nt = dim[4] || 1;
   if (ndim < 3) throw new NiftiError('NIfTI must have at least 3 dimensions');
-  if (nt > 1) throw new NiftiError('4D NIfTI (multiple volumes) is not supported yet; provide a 3D volume');
+  // 4D (e.g. BOLD/DWI series): use the first volume. The 4th axis is the slowest,
+  // so the first volume is the leading nx*ny*nz voxels.
+  const is4D = nt > 1;
 
   const datatype = view.getInt16(70, littleEndian);
   const voxOffset = view.getFloat32(108, littleEndian);
@@ -109,7 +111,10 @@ export async function readNifti(arrayBuffer, name = 'image.nii') {
       }
     }
   }
-  return makeVolume({ dims: [nx, ny, nz], channels: 1, data, affine, photometric: 'MONOCHROME2', meta: { source: 'nifti', name } });
+  return makeVolume({
+    dims: [nx, ny, nz], channels: 1, data, affine, photometric: 'MONOCHROME2',
+    meta: { source: 'nifti', name, note: is4D ? `4D series (${nt} volumes); using the first volume` : null },
+  });
 }
 
 function readAffine(view, le, sformCode, qformCode, dim) {
