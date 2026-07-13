@@ -1,7 +1,7 @@
-# DICOM2Vid
+# MRI2Vid
 
 A tool that renders a medical image volume into a scrolling video (MP4 or WebM) by
-stepping through slices. Originally a Python CLI ([DICOM2vid.py](DICOM2vid.py)); the
+stepping through slices. Originally a Python CLI ([MRI2vid.py](MRI2vid.py)); the
 active work is turning it into a 100% client-side, in-browser tool.
 
 ## The one rule that matters
@@ -14,7 +14,7 @@ data anywhere.
 
 ## Reference behavior
 
-[DICOM2vid.py](DICOM2vid.py) is the behavioral reference for the grayscale DICOM path.
+[MRI2vid.py](MRI2vid.py) is the behavioral reference for the grayscale DICOM path.
 Port it, do not reinvent it. Key points to match exactly:
 
 - Load `.dcm`/`.ima` from a folder, split a single 3D/enhanced-multiframe file into 2D
@@ -51,7 +51,7 @@ Canonical data model: every reader (DICOM series, NIfTI, MGZ) produces one
 Planned layout:
 
 ```
-DICOM2vid.py            reference CLI (kept, source of truth for grayscale DICOM)
+MRI2vid.py            reference CLI (kept, source of truth for grayscale DICOM)
 web/
   index.html            drop zone, series selector, options, NiiVue viewer, preview, download
   js/

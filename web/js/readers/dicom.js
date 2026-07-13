@@ -5,7 +5,7 @@
 // and RGB (interleaved or planar, RGB or YBR_FULL). Compressed transfer syntaxes
 // and Explicit VR Big Endian are rejected with a clear error rather than a crash.
 //
-// The series assembler mirrors DICOM2vid.py: per-slice rescale, geometry sort,
+// The series assembler mirrors MRI2vid.py: per-slice rescale, geometry sort,
 // and a [rows, cols, slices] volume.
 
 import { makeVolume } from '../volume.js';

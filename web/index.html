@@ -6,7 +6,7 @@
   <!-- Defense in depth: block any external connection. Everything is same-origin
        or blob:. GitHub Pages cannot set headers, so this meta CSP is the only layer. -->
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'">
-  <title>DICOM2Vid</title>
+  <title>MRI2Vid</title>
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
@@ -14,7 +14,7 @@
     <div class="head-in">
       <div class="mark"><span>▶</span></div>
       <div>
-        <h1>DICOM<span class="g">2Vid</span></h1>
+        <h1>MRI<span class="g">2Vid</span></h1>
         <div class="tag">Turn a DICOM, NIfTI, or MGZ volume into a scrolling video, entirely in your browser.</div>
       </div>
       <span class="badge" title="No upload, no server. Processing happens in this tab.">Your images never leave your browser</span>
@@ -59,7 +59,7 @@
         <div class="grid2">
           <label>Orientation
             <span class="i" tabindex="0" role="button" aria-label="info about orientation"
-              data-tip="How the stack is resliced. Same as DICOM2vid.py: sagittal, coronal, axial and their flipped variants. You can also set this with the buttons in Preview.">i</span>
+              data-tip="How the stack is resliced. Same as MRI2vid.py: sagittal, coronal, axial and their flipped variants. You can also set this with the buttons in Preview.">i</span>
             <select id="orientation"></select>
           </label>
           <label>Frames per second
@@ -134,7 +134,7 @@
   </main>
 
   <footer>
-    <p>Based on <code>DICOM2vid.py</code>. Runs fully client-side; no analytics, no external requests.</p>
+    <p>Based on <code>MRI2vid.py</code>. Runs fully client-side; no analytics, no external requests.</p>
     <p>Built by <a href="https://github.com/thomshaw92/DICOM2Vid">Thom Shaw</a>, in part with Claude. Open source under the BSD 3-Clause license.</p>
   </footer>
 

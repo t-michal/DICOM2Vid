@@ -1,6 +1,6 @@
 // Core pipeline: global min/max normalize, orientation reslice, slice-range
 // selection, and 8-bit frame extraction. This mirrors process_dicom_files in
-// DICOM2vid.py so that the grayscale DICOM frame stack matches bit-for-bit.
+// MRI2vid.py so that the grayscale DICOM frame stack matches bit-for-bit.
 //
 // The orientation ops are pure array-axis transposes/flips (not anatomical); the
 // frame axis is always axis 0 of the resliced array, exactly as the reference

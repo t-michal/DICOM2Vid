@@ -1,4 +1,4 @@
-// DICOM2Vid controller. Runs entirely on the client: ingest files, group DICOM
+// MRI2Vid controller. Runs entirely on the client: ingest files, group DICOM
 // series, read the selected volume, window and preview it, and encode a video.
 // No network requests are made for image data.
 

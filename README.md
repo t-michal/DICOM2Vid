@@ -1,4 +1,4 @@
-# DICOM2Vid
+# MRI2Vid
 
 Turn a stack of medical images into a scrolling video (MP4 or WebM) by stepping
 through the slices. There are two ways to use it: a browser tool that runs fully
@@ -26,7 +26,7 @@ and encodes the video in the page.
 - Video is encoded with WebCodecs (H.264 in MP4, or VP9 in WebM) where available,
   falling back to MediaRecorder WebM on older browsers.
 
-The browser tool ports the behavior of `DICOM2vid.py` for grayscale DICOM (global
+The browser tool ports the behavior of `MRI2vid.py` for grayscale DICOM (global
 min/max normalize, the six orientations, slice range, slice annotation). That path
 is checked against the Python reference frame-for-frame (see Development).
 
@@ -35,7 +35,7 @@ is checked against the Python reference frame-for-frame (see Development).
 The original script renders one DICOM folder to an MP4.
 
 ```
-python DICOM2vid.py --folder <path_to_dicom_folder> --output out.mp4 --orientation sagittal
+python MRI2vid.py --folder <path_to_dicom_folder> --output out.mp4 --orientation sagittal
 ```
 
 Options:

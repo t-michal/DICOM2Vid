@@ -1,6 +1,6 @@
 """Dump the reference pre-encode 8-bit frame stacks as golden fixtures.
 
-This imports the reference functions from DICOM2vid.py and reproduces the exact
+This imports the reference functions from MRI2vid.py and reproduces the exact
 steps of process_dicom_files up to the point just before frames are written to
 the video (rescale, global min/max normalize, orientation reslice, slice range).
 The encoded video is lossy and is not a parity target; the frame stack is.
@@ -23,7 +23,7 @@ OUT = ROOT / "phantom_out"
 GOLDEN = ROOT / "golden"
 
 sys.path.insert(0, str(REPO))
-import DICOM2vid as ref  # noqa: E402
+import MRI2vid as ref  # noqa: E402
 
 
 def frame_stack(folder, orientation, start, end, step):
