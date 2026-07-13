@@ -176,6 +176,10 @@ label.check.inline { margin: 0; }
 }
 .intro strong { color: var(--good); }
 
+.credits { max-width: 1080px; margin: 4px auto 0; padding: 0 20px; }
+.credits .card p { margin: 5px 0; color: var(--ink); font-size: 13px; }
+.credits a { color: var(--accent); }
+
 footer { max-width: 1080px; margin: 0 auto; padding: 14px 20px; color: var(--dim); font-size: 12px; }
 footer p { margin: 4px 0; }
 footer a { color: var(--accent); }
