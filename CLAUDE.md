@@ -8,9 +8,11 @@ active work is turning it into a 100% client-side, in-browser tool.
 
 The browser tool runs entirely in the page. The user drops in a DICOM folder, a NIfTI,
 or an MGZ; picks orientation, frame rate, slice range, annotation, and format; windows
-and previews; and downloads a video. Nothing is uploaded and there is no backend. Say it
-as "your images never leave your browser". Do not add a network call that sends image
-data anywhere.
+and previews; and downloads a video. Images are never uploaded and there is no backend for
+them. The page does load anonymous page-view analytics (Google Analytics 4, ID
+G-4Z9774J59Y, in web/js/analytics.js), which is the only external request and never sees the
+images. Say "your images never leave your browser" and disclose the analytics honestly; do
+not add any network call that sends image data anywhere.
 
 ## Reference behavior
 
@@ -41,7 +43,8 @@ here. Video encoding is native (WebCodecs). gzip is native (DecompressionStream)
 reserved only for a possible future compressed-DICOM pixel decoder, isolated from the core.
 
 All dependencies are vendored into `web/js/vendor/` with license headers. No CDN imports,
-ever (they break the no-external-requests guarantee and CSP). Vendored: NiiVue (windowing
+ever (a CDN dep would be an unvetted external request; the CSP only allows same-origin,
+blob:, and the Google Analytics hosts). Vendored: NiiVue (windowing
 viewer), an MP4 muxer, a WebM muxer.
 
 Canonical data model: every reader (DICOM series, NIfTI, MGZ) produces one

@@ -621,7 +621,7 @@ const TOUR = [
   { sel: '#generate', title: '6. Generate and download', body:
     'Encode the <b>MP4 or WebM</b> in the page and download it.' },
   { sel: '.badge', title: 'Privacy', body:
-    'Your images never leave your browser. There is no upload and no server, and the app makes no external requests.' },
+    'Your images and all processing stay in this browser tab and are never uploaded. The page uses anonymous usage analytics (Google Analytics, page views only) that never include your images or results.' },
 ];
 let tourStep = 0;
 let tourSpotEl = null;

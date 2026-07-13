@@ -3,11 +3,19 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <!-- Defense in depth: block any external connection. Everything is same-origin
-       or blob:. GitHub Pages cannot set headers, so this meta CSP is the only layer. -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'">
+  <!-- Allow only same-origin, blob:, and the Google Analytics hosts. Images and
+       results never leave the browser; the sole external requests are anonymous
+       page-view analytics. GitHub Pages cannot set headers, so this meta CSP is
+       the only layer (no 'unsafe-inline' for scripts). -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.googletagmanager.com; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https://*.google-analytics.com https://*.googletagmanager.com; media-src 'self' blob:; connect-src 'self' blob: https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com; worker-src 'self' blob:; object-src 'none'; base-uri 'none'">
   <title>MRI2Vid</title>
   <link rel="stylesheet" href="css/style.css">
+  <!-- Anonymous usage analytics (Google Analytics 4): page views only. It never
+       has access to your images, files, or results, which are processed entirely
+       in this browser tab and never uploaded. To disable analytics, delete these
+       two tags and web/js/analytics.js. -->
+  <script async src="https://www.googletagmanager.com/gtag/js?id=G-4Z9774J59Y"></script>
+  <script src="js/analytics.js"></script>
 </head>
 <body>
   <header>
@@ -17,14 +25,15 @@
         <h1>MRI<span class="g">2Vid</span></h1>
         <div class="tag">Turn a DICOM, NIfTI, or MGZ volume into a scrolling video, entirely in your browser.</div>
       </div>
-      <span class="badge" title="No upload, no server. Processing happens in this tab.">Your images never leave your browser</span>
+      <span class="badge" title="Your images and all processing stay in this browser tab and are never uploaded. Only anonymous usage stats (page views) are collected.">Your images never leave your browser</span>
       <button class="tutbtn" id="tutorialBtn" type="button" title="Step-by-step walkthrough of the app.">Tutorial</button>
     </div>
   </header>
 
   <div class="intro">
-    <p><strong>Compiled to run in your browser.</strong> Your files stay on your local computer and are
-      never uploaded to any server. There is no backend, and the video is made right here in this tab.</p>
+    <p><strong>Runs in your browser.</strong> Your images and all processing stay on your computer and
+      are never uploaded; the video is made right here in this tab. The only external request is
+      anonymous page-view analytics (Google Analytics), which never sees your images.</p>
   </div>
 
   <main>
@@ -134,7 +143,7 @@
   </main>
 
   <footer>
-    <p>Based on <code>MRI2vid.py</code>. Runs fully client-side; no analytics, no external requests.</p>
+    <p>Based on <code>MRI2vid.py</code>. Runs in your browser; your images never leave it. Uses anonymous page-view analytics (Google Analytics).</p>
     <p>Built by <a href="https://github.com/thomshaw92/DICOM2Vid">Thom Shaw</a>, in part with Claude. Open source under the BSD 3-Clause license.</p>
   </footer>
 
