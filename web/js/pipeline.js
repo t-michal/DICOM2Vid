@@ -179,6 +179,48 @@ export function colorNormalizeParams(vol) {
   };
 }
 
+// Intensity histogram for the windowing control, as bar heights in [0, 1].
+//
+// Bar heights are the square root of the counts, normalized to a high percentile
+// rather than to the tallest bin. A medical image is mostly air, so the
+// background bin routinely holds a couple of hundred times more voxels than any
+// tissue bin. Scaling to it (or compressing the counts with log, which lifts
+// every small bin toward the top) flattens the tissue detail into a solid block.
+// Taking a high percentile instead lets the background spike clip off the top and
+// leaves the tissue peaks legible.
+//
+// Large volumes are subsampled with a fixed stride: the shape of the
+// distribution is what matters here, not exact counts.
+export function histogramBins(vol, { min, max, nBins = 128, maxSamples = 300000, percentile = 0.99 } = {}) {
+  const nb = Math.max(1, nBins);
+  const mn = min;
+  const mx = max > mn ? max : mn + 1;
+  const bins = new Float64Array(nb);
+  const data = vol.data;
+  const n = data.length;
+  const step = Math.max(1, Math.floor(n / maxSamples));
+  const inv = nb / (mx - mn);
+
+  for (let i = 0; i < n; i += step) {
+    let b = Math.floor((data[i] - mn) * inv);
+    if (b < 0) b = 0; else if (b >= nb) b = nb - 1;
+    bins[b]++;
+  }
+
+  for (let i = 0; i < nb; i++) bins[i] = Math.sqrt(bins[i]);
+
+  // Take the percentile over the occupied bins only. A volume with few distinct
+  // values (a mask, a label map) leaves most bins empty, and including those
+  // would drag the percentile down to zero and clip every real bar to full
+  // height.
+  const occupied = Array.from(bins).filter((b) => b > 0).sort((a, b) => a - b);
+  const peak = occupied.length
+    ? occupied[Math.floor((occupied.length - 1) * percentile)] || occupied[occupied.length - 1]
+    : 1;
+
+  return { bins, nb, min: mn, max: mx, peak: peak || 1 };
+}
+
 // Rotate a frame clockwise by q quarter-turns (0..3). Returns { frame, fW, fH }.
 // The reference orientations are pure array ops, so some views come out on their
 // side; this lets the user set the output upright without changing parity.

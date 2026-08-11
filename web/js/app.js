@@ -10,7 +10,7 @@ import { groupSeries } from './series.js';
 import { ORIENTATIONS } from './volume.js';
 import {
   orientationGeometry, resolveSliceIndices, extractFrame, normalizeParams,
-  colorNormalizeParams, rotateFrame, resizeFrame,
+  colorNormalizeParams, rotateFrame, resizeFrame, histogramBins,
 } from './pipeline.js';
 import { volumeToNifti } from './nifti_write.js';
 import { encodeVideo, probeEncoders } from './encode.js';
@@ -321,23 +321,8 @@ function setWindowControlsVisible(show) {
 
 function computeHistogram(vol) {
   if (vol.channels !== 1) { S.hist = null; return; }
-  const mn = S.dataNorm.min;
-  const mx = S.dataNorm.max > mn ? S.dataNorm.max : mn + 1;
-  const nb = 128;
-  const bins = new Float64Array(nb);
-  const data = vol.data;
-  const n = data.length;
-  const step = Math.max(1, Math.floor(n / 300000));
-  const inv = nb / (mx - mn);
-  for (let i = 0; i < n; i += step) {
-    let b = Math.floor((data[i] - mn) * inv);
-    if (b < 0) b = 0; else if (b >= nb) b = nb - 1;
-    bins[b]++;
-  }
-  let peak = 0;
-  for (let i = 0; i < nb; i++) { bins[i] = Math.log1p(bins[i]); if (bins[i] > peak) peak = bins[i]; }
-  S.hist = { bins, nb, min: mn, max: mx, peak: peak || 1 };
-  S.win = { min: mn, max: mx, lo: mn, hi: mx };
+  S.hist = histogramBins(vol, { min: S.dataNorm.min, max: S.dataNorm.max });
+  S.win = { min: S.hist.min, max: S.hist.max, lo: S.hist.min, hi: S.hist.max };
 }
 
 const HIST_PAD = 6;
@@ -369,7 +354,8 @@ function drawHistogram() {
   const bw = (W - 2 * HIST_PAD) / nb;
   ctx.fillStyle = 'rgba(90,162,255,.35)';
   for (let i = 0; i < nb; i++) {
-    const h = (bins[i] / peak) * (plotH - 4);
+    // Bins above the percentile peak (the background spike) clip to full height.
+    const h = Math.min(1, bins[i] / peak) * (plotH - 4);
     ctx.fillRect(HIST_PAD + i * bw, plotH - h, Math.max(1, bw - 0.5), h);
   }
 
