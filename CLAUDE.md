@@ -31,9 +31,23 @@ Port it, do not reinvent it. Key points to match exactly:
 - Slice range is `range(start, end, step)`, end exclusive, negative indices wrap.
 - Annotation is "Slice {origIdx+1}/{total}" at bottom-left, white.
 
+The reference also handles color now: a color slice is `(rows, cols, 3)`, so the trailing
+axis is the RGB channel and not a slice axis. Detect color with SamplesPerPixel, never
+with `pixel_array.ndim`, or a color-FA series raises "Multiple DICOMs contain 3D pixel
+data". Color passes through as 8-bit RGB and is not min/max normalized, because rescaling
+would change the direction colors.
+
 Extensions beyond the reference (no Python golden exists for these, so they are validated
-differently, see Testing): NIfTI and MGZ input, color/RGB input (for example color-FA
-DWI), interactive windowing, and multi-series DICOM import with a ranked candidate.
+differently, see Testing): NIfTI and MGZ input, interactive windowing, multi-series DICOM
+import with a ranked candidate, Siemens mosaic de-tiling with a 4D reduction, and frame
+upscaling.
+
+Siemens mosaic (fMRI, diffusion): one file tiles a whole volume into a square frame, so a
+run of files is 4D. Tiles are row-major in spatial slice order on a `ceil(sqrt(n))` grid
+(`n` = NumberOfImagesInMosaic, private tag 0019,100A), with the unused trailing cells
+zero-filled. The run is collapsed to one 3D volume by first/mean/max, accumulated one file
+at a time so only a single volume is ever held. Do not build the whole 4D array: a
+620-timepoint 1024x1024 run is 2.6 GB and exhausts the tab.
 
 ## Architecture
 
@@ -91,8 +105,14 @@ tools/
   shared pipeline is already covered by the DICOM parity test.
 - Series grouping is validated against pydicom; the ranker is checked on labeled
   synthetic series.
-- Color/RGB has no Python golden; validate reslice and channel order with unit tests plus
-  a visual check.
+- Color/RGB has no Python golden for the frame stack; validate reslice and channel order
+  with unit tests plus a visual check.
+- Mosaic de-tiling and the 4D reductions are checked against a synthetic mosaic phantom
+  (`tools/gen_phantom.py`), which builds the tiles from a formula and stores the expected
+  first/mean/max arrays as goldens.
+- Interpolation kernels are checked on properties, not goldens: output size, a constant
+  frame staying constant (weights sum to 1, including at the borders), nearest inventing
+  no new values, and the wide kernels staying in 8-bit range across a step edge.
 
 ## Conventions
 
